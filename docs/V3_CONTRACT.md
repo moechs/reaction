@@ -364,7 +364,12 @@ Tasks:
 - Run all B01–B28 fixtures against v2 and v3 builds.
 - Run migration and rollback tests against real v2 database fixtures.
 - Run the full workspace test suite.
-- Update documentation only where contracts or commands actually change.
+- Update root documentation for the completed refactor:
+  - `README.md`: replace the stale “not expected to receive further updates” statement in `About this fork`; describe the internal v3 refactor, v2 user-contract preservation and absence of a new configuration schema; keep upstream information intact.
+  - `CHANGELOG.md`: add a release entry describing the internal runtime, persistence, scheduling and compatibility-test changes; do not describe V3 as a breaking upgrade.
+  - `AGENTS.md`: update the Architecture section with the modules and paths introduced by V3.
+  - `ARCHITECTURE.md`: update the codebase tour with the new runtime boundaries and task ownership.
+  - `TODO`: remove items completed by V3; retain items explicitly out of scope.
 - Record validation results and merge hash in `docs/V3_STATUS.md`.
 
 Acceptance:
@@ -373,6 +378,8 @@ Acceptance:
 - All migration and rollback tests pass.
 - Full workspace suite passes.
 - Existing example configurations are unchanged.
+- Root documentation matches the implemented architecture and no longer contains stale fork-status statements.
+- `docs/V3_STATUS.md` completion checklist is fully checked.
 
 ## 7. Test strategy and gates
 

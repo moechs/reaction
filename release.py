@@ -112,7 +112,7 @@ $ sudo systemctl enable --now reaction.service
         # run_command(["cargo", "clean"])
 
         # Build docker image
-        run_command(["docker", "pull", "rust:bookworm"])
+        run_command(["docker", "pull", "rust:1.99.1-bookworm"])
         run_command(["docker", "build", "-t", "rust:reaction", "."])
 
         binaries = [
