@@ -59,13 +59,14 @@ This section is the authoritative contributor/AI workflow for this fork. It appl
 
 ### Before starting work
 
-- Read this file and `ARCHITECTURE.md`. For substantial features, open an issue first.
-- This file takes precedence over `ARCHITECTURE.md` and upstream documentation when they disagree.
+- Read this file, `ARCHITECTURE.md`, and any repository contract that applies to the work. The V3 refactor is governed by `docs/V3_CONTRACT.md`; its progress is tracked in `docs/V3_STATUS.md`.
+- Document precedence: `AGENTS.md` > repository contracts such as `docs/V3_CONTRACT.md` > `ARCHITECTURE.md` > upstream documentation.
 
 ### Documentation rules
 
-- Documentation and code comments describe current behavior, not development history or process.
-- Keep documentation concise and high-signal: record only information needed to understand or change the project. Do not record AI conversation logs, temporary plans or unrelated details.
+- Documentation and code comments describe current behavior and contracts, not development history or decision process.
+- Stable contracts describe long-term behavior. AI handoff progress records belong only in designated status files such as `docs/V3_STATUS.md`; they must not include user conversation.
+- Keep documentation concise and high-signal: record only information needed to understand or change the project. Do not record user dialogue, decision history from discussion or unrelated details.
 - Repository-specific user-facing behavior changes update `README.md` and `CHANGELOG.md`; inherited configuration/CLI reference remains upstream.
 - Plugin-specific behavior and options live in `plugins/reaction-plugin-*/README.md`; consult them only when working on that plugin.
 - Contract changes must update this file in the same change.
@@ -80,7 +81,7 @@ This section is the authoritative contributor/AI workflow for this fork. It appl
 ### Git workflow
 
 - Branch from `main`; keep one logical change per commit.
-- Branch names: `feat/`, `fix/`, `docs/`, `test/`, `refactor/` or `chore/` followed by a short description.
+- Branch names: `feat/`, `fix/`, `docs/`, `test/`, `refactor/` or `chore/` followed by a short description. Release versions are recorded with tags, not release branches.
 - Use Conventional Commits:
 
   ```text
@@ -92,10 +93,10 @@ This section is the authoritative contributor/AI workflow for this fork. It appl
   chore: bump dependencies
   ```
 
-- Release/version commits use `vX.Y.Z`.
+- Release tags use `vX.Y.Z`; do not create release branches.
 - Keep the subject line at most 72 characters, imperative mood, lowercase scope and no trailing period.
 - The body explains why the change is needed, not a step-by-step narration. Reference issues with `Refs: #123`.
-- Do not include AI transcripts, generated logs or unrelated files in commits.
+- Commit messages describe only the project change. Do not include user conversation records, decision-process notes, AI transcripts, generated logs or unrelated files in commits.
 - Rebase onto `main` before opening a pull request. Do not force-push shared branches.
 
 ### Pull requests
@@ -120,4 +121,4 @@ docker build --check -f Dockerfile.release .
 docker build -f Dockerfile.release -t reaction .
 ```
 
-The full test suite requires `libipset-dev` and `libnftables-dev`.
+The full test suite requires `libipset-dev` and `libnftables-dev`. The Rust toolchain is pinned in `rust-toolchain.toml`. V3 work uses the additional gates in `docs/V3_CONTRACT.md` §7; they become mandatory after the WP0 lint-baseline cleanup.

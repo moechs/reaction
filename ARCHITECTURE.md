@@ -53,7 +53,7 @@ This code has async code, to handle input streams and communication with clients
     - `mod.rs`: High-level logic
     - `state.rs`: Inner state operations
 - `socket.rs`: The socket task, responsible for communication with clients.
-- `plugin.rs`: Plugin startup, configuration loading and cleanup.
+- `plugin/mod.rs`: Plugin startup, configuration loading and cleanup.
 
 ### `crates/treedb`
 
