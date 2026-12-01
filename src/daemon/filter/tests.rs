@@ -86,6 +86,17 @@ impl TestBed {
         now: Time,
         db: Option<TempDatabase>,
     ) -> TestBed2 {
+        self.part2_with_timer(filter, now, db, Timer::production())
+            .await
+    }
+
+    pub async fn part2_with_timer(
+        self,
+        filter: &'static Filter,
+        now: Time,
+        db: Option<TempDatabase>,
+        timer: Timer,
+    ) -> TestBed2 {
         let mut db = match db {
             Some(db) => db,
             None => TempDatabase::default().await,
@@ -102,7 +113,7 @@ impl TestBed {
                 filter,
                 Some(semaphore.clone()),
                 controller.token(),
-                Timer::production(),
+                timer,
                 &mut db,
                 &mut Plugins::default(),
                 now,
@@ -128,7 +139,7 @@ pub struct TestBed2 {
 
 impl TestBed2 {
     pub async fn assert_empty_trees(&self) {
-        let state = self.manager.state.lock().await;
+        let state = self.manager.state_snapshot().await;
         assert!(state.matches.is_empty(), "matches must be empty");
         assert!(
             state.ordered_times.is_empty(),
@@ -203,7 +214,7 @@ async fn three_matches_then_action_then_delayed_action() {
             React::Match
         );
         {
-            let state = bed.manager.state.lock().await;
+            let state = bed.manager.state_snapshot().await;
             assert_eq!(
                 state.matches,
                 BTreeMap::from([(one.clone(), BTreeSet::from([now]))]),
@@ -225,7 +236,7 @@ async fn three_matches_then_action_then_delayed_action() {
             React::Match
         );
         {
-            let state = bed.manager.state.lock().await;
+            let state = bed.manager.state_snapshot().await;
             assert_eq!(
                 state.matches,
                 BTreeMap::from([(one.clone(), BTreeSet::from([now, now1s]))]),
@@ -248,7 +259,7 @@ async fn three_matches_then_action_then_delayed_action() {
             React::Trigger
         );
         {
-            let state = bed.manager.state.lock().await;
+            let state = bed.manager.state_snapshot().await;
             assert!(
                 state.matches.is_empty(),
                 "matches are emptied after trigger"
@@ -270,7 +281,7 @@ async fn three_matches_then_action_then_delayed_action() {
         sleep(Duration::from_millis(40)).await;
         // Check first action
         assert_eq!(
-            bed.manager.state.lock().await.triggers.tree(),
+            bed.manager.state_snapshot().await.triggers.tree(),
             &BTreeMap::from([(one.clone(), BTreeMap::from([(now2s, 1)]))]),
             "triggers still contain the triggered match with 1 action left"
         );
@@ -284,7 +295,7 @@ async fn three_matches_then_action_then_delayed_action() {
         sleep(Duration::from_millis(140)).await;
         // Check second action
         assert!(
-            bed.manager.state.lock().await.triggers.is_empty(),
+            bed.manager.state_snapshot().await.triggers.is_empty(),
             "triggers are empty again"
         );
         assert_eq!(
@@ -399,7 +410,7 @@ async fn one_match_one_delayed_action() {
             React::Trigger
         );
         {
-            let state = bed.manager.state.lock().await;
+            let state = bed.manager.state_snapshot().await;
             assert!(state.matches.is_empty(), "matches stay empty");
             assert!(state.ordered_times.is_empty(), "ordered_times stay empty");
             assert_eq!(
@@ -417,7 +428,7 @@ async fn one_match_one_delayed_action() {
         // The action executes
         sleep(Duration::from_millis(200)).await;
         assert!(
-            bed.manager.state.lock().await.triggers.is_empty(),
+            bed.manager.state_snapshot().await.triggers.is_empty(),
             "triggers are empty again"
         );
         assert_eq!(
@@ -428,6 +439,44 @@ async fn one_match_one_delayed_action() {
 
         bed.assert_empty_trees().await;
     }
+}
+
+#[tokio::test]
+async fn delayed_action_uses_injected_timer() {
+    let bed = TestBed::default();
+    let filter = Filter::new_static(
+        vec![Action::new(
+            vec!["sh", "-c", &format!("echo injected >> {}", bed.out_file)],
+            Some("1h"),
+            false,
+            "test",
+            "test",
+            "injected",
+            &bed.az_patterns,
+            0,
+        )],
+        vec!["test <az>"],
+        None,
+        None,
+        "test",
+        "test",
+        Duplicate::Rerun,
+        &bed.az_patterns,
+    );
+
+    let now = now();
+    let bed = bed
+        .part2_with_timer(filter, now, None, Timer::with(|_| Box::pin(async {})))
+        .await;
+
+    assert_eq!(
+        bed.manager
+            .handle_line("test one", now, &mut LineContext::default())
+            .await,
+        React::Trigger
+    );
+    sleep(Duration::from_millis(50)).await;
+    assert_eq!("injected\n", &read_to_string(&bed.out_file).unwrap());
 }
 
 #[tokio::test]
@@ -469,7 +518,7 @@ async fn one_db_match_one_runtime_match_one_action() {
         let bed = bed.part2(filter, now, Some(db)).await;
 
         {
-            let state = bed.manager.state.lock().await;
+            let state = bed.manager.state_snapshot().await;
             assert_eq!(
                 state.matches,
                 BTreeMap::from([(one.clone(), BTreeSet::from([now1s]))]),
@@ -605,7 +654,7 @@ async fn trigger_unmatched_pattern() {
 
         // No matches, one action registered
         {
-            let state = bed.manager.state.lock().await;
+            let state = bed.manager.state_snapshot().await;
             assert!(state.matches.is_empty());
             assert!(state.ordered_times.is_empty());
             assert_eq!(
@@ -686,7 +735,7 @@ async fn trigger_matched_pattern() {
 
         // No matches, one action registered
         {
-            let state = bed.manager.state.lock().await;
+            let state = bed.manager.state_snapshot().await;
             assert!(state.matches.is_empty());
             assert!(state.ordered_times.is_empty());
             assert_eq!(
@@ -761,7 +810,7 @@ async fn trigger_deduplication_on_start() {
 
         // No matches, one or two action·s registered
         {
-            let state = bed.manager.state.lock().await;
+            let state = bed.manager.state_snapshot().await;
             assert!(state.matches.is_empty());
             assert!(state.ordered_times.is_empty());
             assert_eq!(
@@ -1176,7 +1225,7 @@ async fn show_then_flush_one_match() {
             let bed = bed.part2(filter, now, Some(db)).await;
 
             {
-                let state = bed.manager.state.lock().await;
+                let state = bed.manager.state_snapshot().await;
                 assert_eq!(
                     state.matches,
                     BTreeMap::from([(vec!["one".into()], BTreeSet::from([now1s]))])
@@ -1204,7 +1253,7 @@ async fn show_then_flush_one_match() {
             );
 
             {
-                let state = bed.manager.state.lock().await;
+                let state = bed.manager.state_snapshot().await;
                 assert_eq!(
                     state.matches,
                     BTreeMap::from([(vec!["one".into()], BTreeSet::from([now1s]))])
@@ -1217,7 +1266,7 @@ async fn show_then_flush_one_match() {
             );
 
             {
-                let state = bed.manager.state.lock().await;
+                let state = bed.manager.state_snapshot().await;
                 assert!(state.matches.is_empty());
             }
         }
@@ -1321,7 +1370,7 @@ async fn show_then_flush_matches() {
                 .collect();
 
             {
-                let state = bed.manager.state.lock().await;
+                let state = bed.manager.state_snapshot().await;
                 assert_eq!(
                     state.matches.keys().collect::<BTreeSet<_>>(),
                     all.iter().collect(),
@@ -1334,7 +1383,7 @@ async fn show_then_flush_matches() {
             );
 
             {
-                let state = bed.manager.state.lock().await;
+                let state = bed.manager.state_snapshot().await;
                 assert_eq!(
                     state.matches.keys().collect::<BTreeSet<_>>(),
                     all.iter().collect(),
@@ -1347,7 +1396,7 @@ async fn show_then_flush_matches() {
             );
 
             {
-                let state = bed.manager.state.lock().await;
+                let state = bed.manager.state_snapshot().await;
                 assert_eq!(
                     state.matches.keys().collect::<BTreeSet<_>>(),
                     all.difference(&filtered).collect(),
@@ -1464,7 +1513,7 @@ async fn show_then_flush_multiple_patterns() {
             let filtered_map = filtered.iter().map(|k| (k.join(" "), ps.clone())).collect();
 
             {
-                let state = bed.manager.state.lock().await;
+                let state = bed.manager.state_snapshot().await;
                 assert_eq!(
                     state.matches.keys().collect::<BTreeSet<_>>(),
                     all.iter().collect(),
@@ -1477,7 +1526,7 @@ async fn show_then_flush_multiple_patterns() {
             );
 
             {
-                let state = bed.manager.state.lock().await;
+                let state = bed.manager.state_snapshot().await;
                 assert_eq!(
                     state.matches.keys().collect::<BTreeSet<_>>(),
                     all.iter().collect(),
@@ -1490,7 +1539,7 @@ async fn show_then_flush_multiple_patterns() {
             );
 
             {
-                let state = bed.manager.state.lock().await;
+                let state = bed.manager.state_snapshot().await;
                 assert_eq!(
                     state.matches.keys().collect::<BTreeSet<_>>(),
                     all.difference(&filtered).collect(),
@@ -1639,7 +1688,7 @@ async fn show_then_flush_triggers() {
                 .collect();
 
             {
-                let state = bed.manager.state.lock().await;
+                let state = bed.manager.state_snapshot().await;
                 assert_eq!(
                     state.triggers.keys().collect::<BTreeSet<_>>(),
                     all.keys().collect(),
@@ -1652,7 +1701,7 @@ async fn show_then_flush_triggers() {
             );
 
             {
-                let state = bed.manager.state.lock().await;
+                let state = bed.manager.state_snapshot().await;
                 assert_eq!(
                     state.triggers.keys().collect::<BTreeSet<_>>(),
                     all.keys().collect(),
@@ -1665,7 +1714,7 @@ async fn show_then_flush_triggers() {
             );
 
             {
-                let state = bed.manager.state.lock().await;
+                let state = bed.manager.state_snapshot().await;
                 assert_eq!(
                     state.triggers.keys().collect::<BTreeSet<_>>(),
                     all.clone()

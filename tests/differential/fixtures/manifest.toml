@@ -902,13 +902,14 @@ id = "B25"
 name = "concurrency limits command actions only"
 mode = "exit"
 config = "config.json"
-expected = ["actions.txt"]
+expected = ["result.txt"]
 expected_exit = 1
 files = [
   { path = "config.json", content = '''{
   "state_directory": ".",
   "runtime_directory": ".",
   "concurrency": 1,
+  "stop": [["python3", "check.py"]],
   "patterns": { "num": { "regex": "[0-9]+" } },
   "streams": {
     "s1": {
@@ -918,8 +919,8 @@ files = [
         "f1": {
           "regex": ["^<num>$"],
           "actions": {
-            "a": { "cmd": ["sh", "-c", "echo start-a >> actions.txt; sleep 0.03; echo end-a >> actions.txt"] },
-            "b": { "cmd": ["sh", "-c", "echo start-b >> actions.txt; sleep 0.03; echo end-b >> actions.txt"] }
+            "a": { "cmd": ["sh", "-c", "s=$(date +%s%N); sleep 0.03; e=$(date +%s%N); echo \"$s $e\" >> intervals.txt"] },
+            "b": { "cmd": ["sh", "-c", "s=$(date +%s%N); sleep 0.03; e=$(date +%s%N); echo \"$s $e\" >> intervals.txt"] }
           }
         }
       }
@@ -927,7 +928,21 @@ files = [
   }
 }
 ''' },
-  { path = "actions.txt", content = "" },
+  { path = "check.py", content = '''from pathlib import Path
+
+intervals = []
+for line in Path("intervals.txt").read_text().splitlines():
+    if line:
+        start, end = map(int, line.split())
+        intervals.append((start, end))
+intervals.sort()
+serialized = len(intervals) == 2 and all(
+    previous[1] <= current[0]
+    for previous, current in zip(intervals, intervals[1:])
+)
+Path("result.txt").write_text("serialized\n" if serialized else "overlapping\n")
+''' },
+  { path = "intervals.txt", content = "" },
 ]
 
 [[cases]]

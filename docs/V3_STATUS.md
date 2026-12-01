@@ -6,11 +6,11 @@
 
 ## Current state
 
-- Status: WP0 complete; WP1 in progress.
-- Active work package: WP1 — `FilterStateOwner` and time injection.
+- Status: WP0 and WP1 complete.
+- Active work package: none.
 - Implementation merged to `main`: none.
-- WP1 progress: `TimeSource` and `Timer` are injected into daemon startup, stream time sampling, socket command timestamps and delayed action timers. `FilterStateOwner` has not been introduced yet.
-- Next step: move filter state behind `FilterStateOwner` and remove `Arc<Mutex<State>>` from `FilterManager`.
+- WP1 result: `FilterStateOwner` is the sole owner of each filter's `State`; stream, socket and timer access goes through a bounded message channel; `Arc<Mutex<State>>` is removed; `TimeSource` and `Timer` are injected with unit coverage.
+- Next step: start WP2 — introduce `PersistenceActor`, idempotent migration and the failure policy.
 - Differential harness: `tests/differential/run.sh`, `tests/differential/negative_test.sh` and B01–B28 fixtures under `tests/differential/fixtures/`.
 - CI gate: `.github/workflows/v3-ci.yml`.
 
@@ -39,6 +39,10 @@ Documentation work that must be finished before V3 is considered complete:
 | 2026-12-01 | WP1 | `cargo clippy --locked -p reaction --all-targets -- -D warnings` | pass | working tree |
 | 2026-12-01 | WP1 | `RUST_TEST_THREADS=1 cargo test --locked --workspace --exclude reaction-plugin-ipset --exclude reaction-plugin-nftables` | pass | working tree |
 | 2026-12-01 | WP1 | `tests/differential/run.sh` | pass, 28 fixtures | working tree |
+| 2026-12-02 | WP1 | `cargo fmt --all -- --check` | pass | working tree |
+| 2026-12-02 | WP1 | `cargo clippy --locked --workspace --all-targets --exclude reaction-plugin-ipset --exclude reaction-plugin-nftables -- -D warnings` | pass; full workspace gate not run locally because `libipset-dev` is unavailable | working tree |
+| 2026-12-02 | WP1 | `RUST_TEST_THREADS=1 cargo test --locked --workspace --exclude reaction-plugin-ipset --exclude reaction-plugin-nftables` | pass | working tree |
+| 2026-12-02 | WP1 | `tests/differential/run.sh` | pass, 28 fixtures | working tree |
 
 ## Merge log
 
