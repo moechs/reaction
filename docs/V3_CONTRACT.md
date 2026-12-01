@@ -414,6 +414,7 @@ The full test suite requires `libipset-dev` and `libnftables-dev`.
 `AGENTS.md` is the authority for repository workflow. The following rules apply throughout v3 work:
 
 - Branch from `main` into `refactor/v3`; keep one logical change per commit.
+- Commit at each WP boundary. Once a WP's acceptance checks pass, create its commit before starting the next WP; AI agents must not defer commits across WPs unless explicitly requested.
 - Deliver one WP per pull request; rebase onto `main` before opening each pull request.
 - Use Conventional Commits.
 - Keep commit subjects at most 72 characters, imperative mood, lowercase scope and no trailing period.
