@@ -464,7 +464,7 @@ fn exec_now(
                                                     debug!(
                                                         "{action}:     {command}, stdout: \"{}\"",
                                                         String::from_utf8_lossy(
-                                                            &output.stdout.trim_ascii()
+                                                            output.stdout.trim_ascii()
                                                         )
                                                     );
                                                 }
@@ -472,7 +472,7 @@ fn exec_now(
                                                     debug!(
                                                         "{action}:     {command}, stderr: \"{}\"",
                                                         String::from_utf8_lossy(
-                                                            &output.stderr.trim_ascii()
+                                                            output.stderr.trim_ascii()
                                                         )
                                                     );
                                                 }

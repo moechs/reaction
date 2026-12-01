@@ -6,17 +6,19 @@
 
 ## Current state
 
-- Status: WP0 not started.
-- Active work package: WP0 — Compatibility baseline.
+- Status: WP0 complete.
+- Active work package: none.
 - Implementation merged to `main`: none.
-- Next step: fix the lint baseline, then create `tests/differential/` and the B01–B28 fixtures.
+- Next step: start WP1 — introduce `FilterStateOwner` and inject `TimeSource`/`Timer`.
+- Differential harness: `tests/differential/run.sh`, `tests/differential/negative_test.sh` and B01–B28 fixtures under `tests/differential/fixtures/`.
+- CI gate: `.github/workflows/v3-ci.yml`.
 
 ## Completion checklist
 
 Documentation work that must be finished before V3 is considered complete:
 
 - [ ] `README.md` `About this fork` describes the internal v3 refactor and no longer says further updates are unexpected.
-- [ ] `README.md` contributor section references `docs/V3_CONTRACT.md` and `docs/V3_STATUS.md`.
+- [x] `README.md` contributor section references `docs/V3_CONTRACT.md` and `docs/V3_STATUS.md`.
 - [ ] `CHANGELOG.md` contains a release entry for the internal refactor and compatibility tests.
 - [ ] `AGENTS.md` Architecture section reflects the V3 modules and paths.
 - [ ] `ARCHITECTURE.md` codebase tour reflects the new runtime boundaries and task ownership.
@@ -26,7 +28,13 @@ Documentation work that must be finished before V3 is considered complete:
 
 | Date | Work package | Command | Result | Hash |
 |---|---|---|---|---|
-| — | — | — | — | — |
+| 2026-12-01 | WP0 | `cargo fmt --all -- --check` | pass | working tree |
+| 2026-12-01 | WP0 | `cargo clippy --locked --workspace --all-targets --exclude reaction-plugin-ipset --exclude reaction-plugin-nftables -- -D warnings` | pass; full workspace gate not run locally because `libipset-dev` is unavailable | working tree |
+| 2026-12-01 | WP0 | `RUST_TEST_THREADS=1 cargo test --locked --workspace --exclude reaction-plugin-ipset --exclude reaction-plugin-nftables` | pass | working tree |
+| 2026-12-01 | WP0 | `target/release/reaction test-config -c <copy of config/example.yml>` | pass | working tree |
+| 2026-12-01 | WP0 | `target/release/reaction test-config -c <copy of config/example.jsonnet>` | pass | working tree |
+| 2026-12-01 | WP0 | `tests/differential/run.sh` | pass, 28 fixtures | working tree |
+| 2026-12-01 | WP0 | `tests/differential/negative_test.sh` | pass | working tree |
 
 ## Merge log
 

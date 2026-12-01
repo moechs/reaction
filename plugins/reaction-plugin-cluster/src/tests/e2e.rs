@@ -12,7 +12,7 @@ use crate::{
     tests::{PUBLIC_KEY_A, PUBLIC_KEY_B, SECRET_KEY_A, SECRET_KEY_B, TEST_MUTEX},
 };
 
-#[derive(Clone)]
+#[derive(Clone, Copy)]
 struct TestNode {
     public_key: &'static str,
     private_key: &'static str,
@@ -257,9 +257,9 @@ async fn n_nodes_simultaneous_startup() {
             let (stream, action) = stream_action(
                 &name,
                 i,
-                &POOL[0..n]
+                POOL[0..n]
                     .iter()
-                    .map(|node| node.clone())
+                    .copied()
                     .map(|node| TestNode {
                         port: node.port + port_delta as u16,
                         ..node

@@ -33,9 +33,18 @@ const CLOSE_SEND: (u32, &[u8]) = (3, b"could not send a message to your channel 
 type MaybeRemoteLine = Result<Option<(String, Time)>, IoError>;
 
 enum Event {
-    LocalMessageReceived(Option<UtcLine>),
-    RemoteMessageReceived(MaybeRemoteLine),
-    ConnectionReceived(Option<ConnOrConn>),
+    LocalMessage(Option<UtcLine>),
+    RemoteMessage(MaybeRemoteLine),
+    Connection(Option<ConnOrConn>),
+}
+
+pub struct ConnectionManagerConfig {
+    pub(crate) cluster_name: String,
+    pub(crate) remote: EndpointAddr,
+    pub(crate) endpoint: Arc<Endpoint>,
+    pub(crate) message_timeout: Duration,
+    pub(crate) message_rx: mpsc::Receiver<UtcLine>,
+    pub(crate) own_cluster_tx: remoc::rch::mpsc::Sender<Line>,
 }
 
 pub struct OwnConnection {
@@ -103,7 +112,7 @@ impl OwnConnection {
             self.next_len = Some(len);
         }
         // Ok we have next_len.is_some()
-        let next_len = self.next_len.clone().unwrap();
+        let next_len = self.next_len.unwrap();
 
         if self.next_line.is_none() {
             self.next_line = Some(Vec::with_capacity(next_len));
@@ -143,8 +152,8 @@ impl OwnConnection {
 }
 
 pub enum ConnOrConn {
-    Connection(Connection),
-    OwnConnection(OwnConnection),
+    Connection(Box<Connection>),
+    OwnConnection(Box<OwnConnection>),
 }
 
 /// Handle a remote node.
@@ -187,15 +196,18 @@ pub struct ConnectionManager {
 
 impl ConnectionManager {
     pub async fn new(
-        cluster_name: String,
-        remote: EndpointAddr,
-        endpoint: Arc<Endpoint>,
-        message_timeout: Duration,
-        message_rx: mpsc::Receiver<UtcLine>,
-        own_cluster_tx: remoc::rch::mpsc::Sender<Line>,
+        config: ConnectionManagerConfig,
         db: &mut Database,
         shutdown: ShutdownController,
     ) -> Result<(Self, mpsc::Sender<ConnOrConn>), String> {
+        let ConnectionManagerConfig {
+            cluster_name,
+            remote,
+            endpoint,
+            message_timeout,
+            message_rx,
+            own_cluster_tx,
+        } = config;
         let node_id = remote.id.show();
 
         let message_queue = db
@@ -247,11 +259,11 @@ impl ConnectionManager {
                 // Quitting
                 _ = self.shutdown.wait() => None,
                 // Receive a connection from EndpointManager
-                conn = self.connection_rx.recv() => Some(Event::ConnectionReceived(conn)),
+                conn = self.connection_rx.recv() => Some(Event::Connection(conn)),
                 // Receive remote message when we have a connection
-                msg = maybe_conn_rx, if have_connection => Some(Event::RemoteMessageReceived(msg)),
+                msg = maybe_conn_rx, if have_connection => Some(Event::RemoteMessage(msg)),
                 // Receive a message from local Actions
-                msg = self.message_rx.recv() => Some(Event::LocalMessageReceived(msg)),
+                msg = self.message_rx.recv() => Some(Event::LocalMessage(msg)),
             };
 
             match event {
@@ -267,13 +279,13 @@ impl ConnectionManager {
 
     async fn handle_event(&mut self, event: Event) {
         match event {
-            Event::ConnectionReceived(connection) => {
+            Event::Connection(connection) => {
                 self.handle_connection(connection).await;
             }
-            Event::LocalMessageReceived(utc_line) => {
+            Event::LocalMessage(utc_line) => {
                 self.handle_local_message(utc_line).await;
             }
-            Event::RemoteMessageReceived(message) => {
+            Event::RemoteMessage(message) => {
                 self.handle_remote_message(message).await;
             }
         }
@@ -284,7 +296,7 @@ impl ConnectionManager {
             && let Some((time, line)) = self
                 .message_queue
                 .first_key_value()
-                .map(|(k, v)| (k.clone(), v.clone()))
+                .map(|(k, v)| (*k, v.clone()))
         {
             if let Err(err) = connection.send_line(&line, &time).await {
                 eprintln!(
@@ -307,7 +319,7 @@ impl ConnectionManager {
         let mut count = 0;
         loop {
             // We have a next key and it reached timeout
-            if let Some(next_key) = self.message_queue.first_key_value().map(|kv| kv.0.clone())
+            if let Some(next_key) = self.message_queue.first_key_value().map(|kv| *kv.0)
                 && next_key + self.message_timeout < now
             {
                 self.message_queue.remove(&next_key).await;
@@ -360,7 +372,7 @@ impl ConnectionManager {
                 match connection {
                     ConnOrConn::Connection(connection) => {
                         match open_channels(
-                            connection,
+                            *connection,
                             last_connection_id,
                             &self.cluster_name,
                             &self.node_id,
@@ -379,7 +391,7 @@ impl ConnectionManager {
                             }
                         }
                     }
-                    ConnOrConn::OwnConnection(own_connection) => insert_connection(own_connection),
+                    ConnOrConn::OwnConnection(own_connection) => insert_connection(*own_connection),
                 }
             }
         }
@@ -638,7 +650,7 @@ fn try_connect(
                             {
                                 Ok(own_connection) => {
                                     if let Err(err) = connection_tx
-                                        .send(ConnOrConn::OwnConnection(own_connection))
+                                        .send(ConnOrConn::OwnConnection(Box::new(own_connection)))
                                         .await
                                     {
                                         eprintln!(

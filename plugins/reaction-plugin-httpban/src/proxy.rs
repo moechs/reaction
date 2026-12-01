@@ -25,7 +25,7 @@ pub struct Proxy {
 }
 
 impl Proxy {
-    pub fn new(config: ComputedMainOptions) -> Server {
+    pub fn new_server(config: ComputedMainOptions) -> Server {
         let mut server = Server::new_with_opt_and_conf(
             None,
             ServerConf {
@@ -78,18 +78,19 @@ impl ProxyHttp for Proxy {
         session: &mut Session,
         ctx: &mut Self::CTX,
     ) -> Result<bool, BError> {
-        let summary =
-            match RequestSummary::from_request(self.config.downstream_count, &session.req_header())
-            {
-                Ok(s) => s,
-                Err(HttpBanError::BadSetup(e)) => return Err(e),
-                Err(HttpBanError::MalformedRequest(e)) => {
-                    session
-                        .respond_error_with_body(400, format!("Bad Request\n{e}").into())
-                        .await?;
-                    return Ok(true);
-                }
-            };
+        let summary = match RequestSummary::from_request(
+            self.config.downstream_count,
+            session.req_header(),
+        ) {
+            Ok(s) => s,
+            Err(HttpBanError::BadSetup(e)) => return Err(e),
+            Err(HttpBanError::MalformedRequest(e)) => {
+                session
+                    .respond_error_with_body(400, format!("Bad Request\n{e}").into())
+                    .await?;
+                return Ok(true);
+            }
+        };
 
         let location = self.config.resolve_location(summary.host, summary.path)?;
 

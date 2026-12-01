@@ -29,7 +29,7 @@ impl FilterMethodAs for FilterMethodRegex {
                 {
                     return Err(format!(
                         "pattern {} is present in a regex but is not present in another regex. all regexes should contain the same set of patterns",
-                        &pattern.name_with_braces()
+                        pattern.name_with_braces()
                     ));
                 }
             } else {
@@ -58,9 +58,7 @@ impl FilterMethodAs for FilterMethodRegex {
                     let result: Match = self
                         .patterns
                         .iter()
-                        .map(|pattern| pattern.get_match(&matches, use_ignore))
-                        .filter(Option::is_some)
-                        .map(Option::unwrap)
+                        .filter_map(|pattern| pattern.get_match(&matches, use_ignore))
                         .collect();
                     if result.len() == self.patterns.len() {
                         return Ok(Some(result));

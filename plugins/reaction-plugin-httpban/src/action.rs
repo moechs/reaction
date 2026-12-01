@@ -89,7 +89,7 @@ impl ComputedAction {
         let ipstr = exec
             .match_
             .get(self.pattern)
-            .ok_or_else(|| "ERROR action: bad struct from reaction, this is a bug")?;
+            .ok_or("ERROR action: bad struct from reaction, this is a bug")?;
 
         let ip = ip_net_from_str(ipstr)?;
 
@@ -133,14 +133,14 @@ async fn test_ip_set_contains() {
     assert!(!set.contains(ipnet1_2.addr()).await);
     assert!(!set.contains(ipnet1.addr()).await);
 
-    set.insert(ip1.clone()).await;
+    set.insert(ip1).await;
 
     assert!(set.contains(ip1.addr()).await);
     assert!(!set.contains(ipnet1_1.addr()).await);
     assert!(!set.contains(ipnet1_2.addr()).await);
     assert!(!set.contains(ipnet1.addr()).await);
 
-    set.insert(ipnet1.clone()).await;
+    set.insert(ipnet1).await;
 
     assert!(set.contains(ip1.addr()).await);
     assert!(set.contains(ipnet1_1.addr()).await);

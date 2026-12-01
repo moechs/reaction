@@ -45,6 +45,7 @@ async fn set_secret_key(path: &str, key: &SecretKey) -> Result<(), String> {
         .mode(0o600)
         .write(true)
         .create(true)
+        .truncate(false)
         .open(path)
         .await
         .map_err(|err| format!("can't open `{path}` in plugin directory: {err}"))?
@@ -62,9 +63,7 @@ pub fn key_b64_to_bytes(key: &str) -> Result<[u8; 32], DecodeError> {
         });
     }
     let mut bytes = [0u8; 32];
-    for i in 0..32 {
-        bytes[i] = vec[i];
-    }
+    bytes.copy_from_slice(&vec[..32]);
     Ok(bytes)
 }
 
@@ -141,7 +140,7 @@ mod tests {
             ("5EgRjwIpqd60IXWCGg5dFTtxkI-0fS1PlhoIhUjh1eY=", "name"),
         ] {
             tmp_dir
-                .child(&format!("secret_key_{cluster_name}.txt"))
+                .child(format!("secret_key_{cluster_name}.txt"))
                 .write_str(secret_key)
                 .unwrap();
 

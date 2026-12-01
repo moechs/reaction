@@ -41,9 +41,10 @@ impl Eof {
                     ));
                 }
                 if self.finally.is_none() && self.retry != 0 {
-                    return Err(format!(
+                    return Err(
                         "eof.finally is not set but there is a retry limit (eof.retry != 0). you must tell what happen after the retries!"
-                    ));
+                            .to_string(),
+                    );
                 }
 
                 if self.after.is_none() {

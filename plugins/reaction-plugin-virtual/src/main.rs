@@ -55,7 +55,7 @@ impl PluginInfo for Plugin {
 
             let (virtual_stream, receiver) = VirtualStream::new(config)?;
 
-            if let Some(_) = local_streams.insert(stream_name, virtual_stream) {
+            if local_streams.insert(stream_name, virtual_stream).is_some() {
                 return Err("this virtual stream has already been initialized".into());
             }
 
@@ -111,11 +111,11 @@ struct VirtualStream {
 
 impl VirtualStream {
     fn new(config: Value) -> Result<(Self, mpsc::Receiver<Line>), String> {
-        const CONFIG_ERROR: &'static str = "streams of type virtual take no options";
+        const CONFIG_ERROR: &str = "streams of type virtual take no options";
         match config {
             Value::Null => (),
             Value::Object(map) => {
-                if map.len() != 0 {
+                if !map.is_empty() {
                     return Err(CONFIG_ERROR.into());
                 }
             }
@@ -168,7 +168,7 @@ impl VirtualAction {
         Ok((
             Self {
                 rx,
-                send: send,
+                send,
                 to: stream.clone(),
             },
             tx,

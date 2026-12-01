@@ -182,7 +182,7 @@ pub struct StaticResponse {
 
 impl StaticResponse {
     fn new(code: u16, data: Bytes) -> Result<Self, String> {
-        if code < 100 || code > 599 {
+        if !(100..=599).contains(&code) {
             Err(format!(
                 "What's HTTP {code}??? I only accept standard return codes (between 100 and 599 inclusive)"
             ))
@@ -206,7 +206,7 @@ pub async fn load_config(
     let mut options = options.into_iter();
 
     let mut main_option = options.next().ok_or("missing configuration. it must be set on top-level of the plugin config, see https://reaction.ppom.me/plugins/httpban/")?;
-    while let Some(option) = options.next() {
+    for option in options {
         main_option = main_option.merge(option)?;
     }
 
@@ -278,7 +278,7 @@ pub async fn load_config(
             ));
         errors.extend(action_sets.difference(&location_sets).map(|set| format!("Set {set} is referenced by an action, but is not used in any location, so it would never be actually used")));
         if !errors.is_empty() {
-            return Err(errors.join("\n").into());
+            return Err(errors.join("\n"));
         }
     }
 
@@ -288,7 +288,7 @@ pub async fn load_config(
 impl ActionOptions {
     pub fn setup(
         self,
-        patterns: &Vec<String>,
+        patterns: &[String],
         ip_sets: &IpSets,
         rx: mpsc::Receiver<Exec>,
     ) -> Result<ComputedAction, Option<String>> {
@@ -362,7 +362,7 @@ impl MainOptions {
 
         let mode = u32::from_str_radix(&self.socket.mode, 8)
             .map_err(|err| format!("Could not parse socket mode as an octal number: {err}"))?;
-        if mode < 0o600 || mode > 0o777 {
+        if !(0o600..=0o777).contains(&mode) {
             return Err("socket.mode must be between 600 and 777".into());
         }
 
@@ -395,7 +395,7 @@ impl Location {
         fn get_ipset(ipsets: &IpSets, name: &str) -> Result<IpSet, String> {
             ipsets
                 .get(name)
-                .map(|ipset| ipset.clone())
+                .cloned()
                 .ok_or_else(|| format!("No set {name} has been defined"))
         }
         Ok(ComputedLocation {
@@ -403,12 +403,10 @@ impl Location {
             cases: {
                 match self.case {
                     CaseOrCases::Case(case) => {
-                        let mut cases = Vec::with_capacity(1);
-                        cases.push((
+                        vec![(
                             get_ipset(ipsets, &case.set)?,
                             case.options.setup(upstreams)?,
-                        ));
-                        cases
+                        )]
                     }
                     CaseOrCases::Cases(user_cases) => {
                         let mut cases = Vec::with_capacity(user_cases.len());
@@ -479,9 +477,7 @@ impl CaseOptions {
 
                 data.into()
             })?)),
-            _ => Err(format!(
-                "Invalid options: either `upstream` must be specified, or `code` alongside one of `page` or `inline`"
-            )),
+            _ => Err("Invalid options: either `upstream` must be specified, or `code` alongside one of `page` or `inline`".to_string()),
         }
     }
 }

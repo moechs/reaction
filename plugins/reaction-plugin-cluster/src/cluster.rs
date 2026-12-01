@@ -11,7 +11,11 @@ use remoc::rch::mpsc as remocMpsc;
 use tokio::sync::mpsc as tokioMpsc;
 use treedb::{Database, time::Time};
 
-use crate::{ActionInit, StreamInit, connection::ConnectionManager, endpoint::EndpointManager};
+use crate::{
+    ActionInit, StreamInit,
+    connection::{ConnectionManager, ConnectionManagerConfig},
+    endpoint::EndpointManager,
+};
 
 pub const ALPN: [&[u8]; 1] = ["reaction_cluster_1".as_bytes()];
 
@@ -94,12 +98,14 @@ pub async fn cluster_tasks(
         let stream_tx = stream.tx.clone();
         let shutdown = shutdown.clone();
         let (connection_manager, connection_endpoint2connection_tx) = ConnectionManager::new(
-            cluster_name,
-            endpoint_addr,
-            endpoint,
-            stream.message_timeout,
-            message_action2connection_rx,
-            stream_tx,
+            ConnectionManagerConfig {
+                cluster_name,
+                remote: endpoint_addr,
+                endpoint,
+                message_timeout: stream.message_timeout,
+                message_rx: message_action2connection_rx,
+                own_cluster_tx: stream_tx,
+            },
             db,
             shutdown,
         )
@@ -109,7 +115,7 @@ pub async fn cluster_tasks(
     }
 
     // Spawn connection accepter
-    EndpointManager::new(
+    EndpointManager::start(
         endpoint.clone(),
         stream.name.clone(),
         connection_endpoint2connection_txs,

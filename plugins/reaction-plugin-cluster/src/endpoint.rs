@@ -24,7 +24,7 @@ pub struct EndpointManager {
 }
 
 impl EndpointManager {
-    pub fn new(
+    pub fn start(
         endpoint: Arc<Endpoint>,
         cluster_name: String,
         connections_tx: BTreeMap<PublicKey, mpsc::Sender<ConnOrConn>>,
@@ -97,15 +97,17 @@ impl EndpointManager {
                     remote_address
                 );
                 eprintln!(
-                    "INFO cluster {}: {}, {}",
-                    self.cluster_name,
-                    "maybe it's not from our cluster,",
-                    "maybe this node's configuration has not yet been updated to add this new node."
+                    "INFO cluster {}: maybe it's not from our cluster,, maybe this node's configuration has not yet been updated to add this new node.",
+                    self.cluster_name
                 );
                 return Break::No;
             }
             Some(tx) => {
-                if let Err(_) = tx.send(ConnOrConn::Connection(connection)).await {
+                if tx
+                    .send(ConnOrConn::Connection(Box::new(connection)))
+                    .await
+                    .is_err()
+                {
                     eprintln!(
                         "DEBUG cluster {}: EndpointManager: quitting because ConnectionManager has quit",
                         self.cluster_name,

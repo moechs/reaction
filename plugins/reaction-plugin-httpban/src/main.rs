@@ -58,7 +58,7 @@ impl PluginInfo for MyPlugin {
             tokio::spawn(async move { action.serve().await });
         }
 
-        let server = Proxy::new(computed_main_options);
+        let server = Proxy::new_server(computed_main_options);
         self.server = Some(server);
 
         Ok((vec![], ret_actions))
@@ -69,7 +69,7 @@ impl PluginInfo for MyPlugin {
         self.token = token;
 
         let server = self.server.take().ok_or_else(|| {
-            format!("plugin httpban has not been initialized. this is a bug from reaction!")
+            "plugin httpban has not been initialized. this is a bug from reaction!".to_string()
         })?;
 
         let mut phases = server.watch_execution_phase();

@@ -169,9 +169,7 @@ where
     D: Deserializer<'de>,
 {
     let s = String::deserialize(deserializer)?.to_ascii_uppercase();
-    Ok(parse_log_level(&s)
-        .map(LogLevel)
-        .map_err(de::Error::custom)?)
+    parse_log_level(&s).map(LogLevel).map_err(de::Error::custom)
 }
 
 impl Config {
@@ -234,7 +232,7 @@ impl Config {
         )?;
 
         self.state_rotation_interval = merge_attrs(
-            self.state_rotation_interval.clone(),
+            self.state_rotation_interval,
             other.state_rotation_interval,
             one_day(),
             "state_rotation_interval",
@@ -262,13 +260,13 @@ impl Config {
             self.concurrency = num_cpus::get();
         }
 
-        if let Some(interval) = self.state_rotation_interval.as_ref() {
-            if interval < &Duration::from_mins(30) {
-                return Err(format!(
-                    "state_rotation_interval minimum value is set to 30 mins, but you set it to '{}'",
-                    print_duration(interval)
-                ));
-            }
+        if let Some(interval) = self.state_rotation_interval.as_ref()
+            && interval < &Duration::from_mins(30)
+        {
+            return Err(format!(
+                "state_rotation_interval minimum value is set to 30 mins, but you set it to '{}'",
+                print_duration(interval)
+            ));
         }
 
         // Nullify this useless field
@@ -334,7 +332,7 @@ impl Config {
         } else if let Some(path) = DEFAULT_PATHS
             .iter()
             .find(|default_path| std::fs::metadata(default_path).is_ok_and(|meta| meta.is_dir()))
-            .map(|p| PathBuf::from(p))
+            .map(PathBuf::from)
         {
             path
         } else {

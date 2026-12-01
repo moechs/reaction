@@ -148,7 +148,7 @@ async fn three_matches_then_action_then_delayed_action() {
         let filter = Filter::new_static(
             vec![
                 Action::new(
-                    vec!["sh", "-c", &format!("echo a1 <az> >> {}", &bed.out_file)],
+                    vec!["sh", "-c", &format!("echo a1 <az> >> {}", bed.out_file)],
                     None,
                     false,
                     "test",
@@ -158,7 +158,7 @@ async fn three_matches_then_action_then_delayed_action() {
                     0,
                 ),
                 Action::new(
-                    vec!["sh", "-c", &format!("echo a2 <az> >> {}", &bed.out_file)],
+                    vec!["sh", "-c", &format!("echo a2 <az> >> {}", bed.out_file)],
                     Some("100ms"),
                     false,
                     "test",
@@ -302,7 +302,7 @@ async fn one_match_one_action() {
         let bed = TestBed::default();
         let filter = Filter::new_static(
             vec![Action::new(
-                vec!["sh", "-c", &format!("echo a1 <az> >> {}", &bed.out_file)],
+                vec!["sh", "-c", &format!("echo a1 <az> >> {}", bed.out_file)],
                 None,
                 false,
                 "test",
@@ -359,7 +359,7 @@ async fn one_match_one_delayed_action() {
         let bed = TestBed::default();
         let filter = Filter::new_static(
             vec![Action::new(
-                vec!["sh", "-c", &format!("echo a1 <az> >> {}", &bed.out_file)],
+                vec!["sh", "-c", &format!("echo a1 <az> >> {}", bed.out_file)],
                 Some("100ms"),
                 false,
                 "test",
@@ -435,7 +435,7 @@ async fn one_db_match_one_runtime_match_one_action() {
         let bed = TestBed::default();
         let filter = Filter::new_static(
             vec![Action::new(
-                vec!["sh", "-c", &format!("echo a1 <az> >> {}", &bed.out_file)],
+                vec!["sh", "-c", &format!("echo a1 <az> >> {}", bed.out_file)],
                 None,
                 false,
                 "test",
@@ -506,7 +506,7 @@ async fn one_outdated_db_match() {
         let bed = TestBed::default();
         let filter = Filter::new_static(
             vec![Action::new(
-                vec!["sh", "-c", &format!("echo a1 <az> >> {}", &bed.out_file)],
+                vec!["sh", "-c", &format!("echo a1 <az> >> {}", bed.out_file)],
                 None,
                 false,
                 "test",
@@ -553,7 +553,7 @@ async fn trigger_unmatched_pattern() {
         let filter = Filter::new_static(
             vec![
                 Action::new(
-                    vec!["sh", "-c", &format!("echo a1 <az> >> {}", &bed.out_file)],
+                    vec!["sh", "-c", &format!("echo a1 <az> >> {}", bed.out_file)],
                     None,
                     false,
                     "test",
@@ -563,7 +563,7 @@ async fn trigger_unmatched_pattern() {
                     0,
                 ),
                 Action::new(
-                    vec!["sh", "-c", &format!("echo a2 <az> >> {}", &bed.out_file)],
+                    vec!["sh", "-c", &format!("echo a2 <az> >> {}", bed.out_file)],
                     Some("200ms"),
                     false,
                     "test",
@@ -627,7 +627,7 @@ async fn trigger_matched_pattern() {
         let filter = Filter::new_static(
             vec![
                 Action::new(
-                    vec!["sh", "-c", &format!("echo a1 <az> >> {}", &bed.out_file)],
+                    vec!["sh", "-c", &format!("echo a1 <az> >> {}", bed.out_file)],
                     None,
                     false,
                     "test",
@@ -637,7 +637,7 @@ async fn trigger_matched_pattern() {
                     0,
                 ),
                 Action::new(
-                    vec!["sh", "-c", &format!("echo a2 <az> >> {}", &bed.out_file)],
+                    vec!["sh", "-c", &format!("echo a2 <az> >> {}", bed.out_file)],
                     Some("200ms"),
                     false,
                     "test",
@@ -708,7 +708,7 @@ async fn trigger_deduplication_on_start() {
         let filter = Filter::new_static(
             vec![
                 Action::new(
-                    vec!["sh", "-c", &format!("echo a1 <az> >> {}", &bed.out_file)],
+                    vec!["sh", "-c", &format!("echo a1 <az> >> {}", bed.out_file)],
                     None,
                     false,
                     "test",
@@ -718,7 +718,7 @@ async fn trigger_deduplication_on_start() {
                     0,
                 ),
                 Action::new(
-                    vec!["sh", "-c", &format!("echo a2 <az> >> {}", &bed.out_file)],
+                    vec!["sh", "-c", &format!("echo a2 <az> >> {}", bed.out_file)],
                     Some("2s"),
                     false,
                     "test",
@@ -794,7 +794,7 @@ async fn multiple_triggers() {
         let filter = Filter::new_static(
             vec![
                 Action::new(
-                    vec!["sh", "-c", &format!("echo a1 <az> >> {}", &bed.out_file)],
+                    vec!["sh", "-c", &format!("echo a1 <az> >> {}", bed.out_file)],
                     None,
                     false,
                     "test",
@@ -804,7 +804,7 @@ async fn multiple_triggers() {
                     0,
                 ),
                 Action::new(
-                    vec!["sh", "-c", &format!("echo a2 <az> >> {}", &bed.out_file)],
+                    vec!["sh", "-c", &format!("echo a2 <az> >> {}", bed.out_file)],
                     Some("200ms"),
                     false,
                     "test",
@@ -941,7 +941,7 @@ async fn extend_trigger_multiple_after_actions() {
         let filter = Filter::new_static(
             vec![
                 Action::new(
-                    vec!["sh", "-c", &format!("echo a0 >> {}", &bed.out_file)],
+                    vec!["sh", "-c", &format!("echo a0 >> {}", bed.out_file)],
                     None,
                     false,
                     "test",
@@ -951,7 +951,7 @@ async fn extend_trigger_multiple_after_actions() {
                     0,
                 ),
                 Action::new(
-                    vec!["sh", "-c", &format!("echo a1 >> {}", &bed.out_file)],
+                    vec!["sh", "-c", &format!("echo a1 >> {}", bed.out_file)],
                     None,
                     false,
                     "test",
@@ -961,7 +961,7 @@ async fn extend_trigger_multiple_after_actions() {
                     0,
                 ),
                 Action::new(
-                    vec!["sh", "-c", &format!("echo d2 >> {}", &bed.out_file)],
+                    vec!["sh", "-c", &format!("echo d2 >> {}", bed.out_file)],
                     Some("100ms"),
                     false,
                     "test",
@@ -971,7 +971,7 @@ async fn extend_trigger_multiple_after_actions() {
                     0,
                 ),
                 Action::new(
-                    vec!["sh", "-c", &format!("echo c3 >> {}", &bed.out_file)],
+                    vec!["sh", "-c", &format!("echo c3 >> {}", bed.out_file)],
                     Some("200ms"),
                     false,
                     "test",
@@ -981,7 +981,7 @@ async fn extend_trigger_multiple_after_actions() {
                     0,
                 ),
                 Action::new(
-                    vec!["sh", "-c", &format!("echo a4 >> {}", &bed.out_file)],
+                    vec!["sh", "-c", &format!("echo a4 >> {}", bed.out_file)],
                     Some("300ms"),
                     false,
                     "test",
@@ -1049,7 +1049,7 @@ async fn ip_specific() {
     let filter = Filter::new_static(
         vec![
             Action::new(
-                vec!["sh", "-c", &format!("echo ipv4 <ip> >> {}", &bed.out_file)],
+                vec!["sh", "-c", &format!("echo ipv4 <ip> >> {}", bed.out_file)],
                 None,
                 false,
                 "test",
@@ -1059,7 +1059,7 @@ async fn ip_specific() {
                 4,
             ),
             Action::new(
-                vec!["sh", "-c", &format!("echo ipv6 <ip> >> {}", &bed.out_file)],
+                vec!["sh", "-c", &format!("echo ipv6 <ip> >> {}", bed.out_file)],
                 None,
                 false,
                 "test",
@@ -1069,7 +1069,7 @@ async fn ip_specific() {
                 6,
             ),
             Action::new(
-                vec!["sh", "-c", &format!("echo any <ip> >> {}", &bed.out_file)],
+                vec!["sh", "-c", &format!("echo any <ip> >> {}", bed.out_file)],
                 Some("20ms"),
                 false,
                 "test",
@@ -1134,7 +1134,7 @@ async fn show_then_flush_one_match() {
             let filter = Filter::new_static(
                 vec![
                     Action::new(
-                        vec!["sh", "-c", &format!("echo a1 <az> >> {}", &bed.out_file)],
+                        vec!["sh", "-c", &format!("echo a1 <az> >> {}", bed.out_file)],
                         None,
                         false,
                         "test",
@@ -1144,7 +1144,7 @@ async fn show_then_flush_one_match() {
                         0,
                     ),
                     Action::new(
-                        vec!["sh", "-c", &format!("echo a2 <az> >> {}", &bed.out_file)],
+                        vec!["sh", "-c", &format!("echo a2 <az> >> {}", bed.out_file)],
                         Some("2s"),
                         false,
                         "test",
@@ -1260,7 +1260,7 @@ async fn show_then_flush_matches() {
             let filter = Filter::new_static(
                 vec![
                     Action::new(
-                        vec!["sh", "-c", &format!("echo a1 <az> >> {}", &bed.out_file)],
+                        vec!["sh", "-c", &format!("echo a1 <az> >> {}", bed.out_file)],
                         None,
                         false,
                         "test",
@@ -1270,7 +1270,7 @@ async fn show_then_flush_matches() {
                         0,
                     ),
                     Action::new(
-                        vec!["sh", "-c", &format!("echo a2 <az> >> {}", &bed.out_file)],
+                        vec!["sh", "-c", &format!("echo a2 <az> >> {}", bed.out_file)],
                         Some("10s"),
                         false,
                         "test",
@@ -1390,7 +1390,7 @@ async fn show_then_flush_multiple_patterns() {
                         vec![
                             "sh",
                             "-c",
-                            &format!("echo a1 <az> <ip> >> {}", &bed.out_file),
+                            &format!("echo a1 <az> <ip> >> {}", bed.out_file),
                         ],
                         None,
                         false,
@@ -1404,7 +1404,7 @@ async fn show_then_flush_multiple_patterns() {
                         vec![
                             "sh",
                             "-c",
-                            &format!("echo a2 <az> <ip> >> {}", &bed.out_file),
+                            &format!("echo a2 <az> <ip> >> {}", bed.out_file),
                         ],
                         Some("2s"),
                         false,
@@ -1551,7 +1551,7 @@ async fn show_then_flush_triggers() {
             let filter = Filter::new_static(
                 vec![
                     Action::new(
-                        vec!["sh", "-c", &format!("echo a1 <az> >> {}", &bed.out_file)],
+                        vec!["sh", "-c", &format!("echo a1 <az> >> {}", bed.out_file)],
                         None,
                         false,
                         "test",
@@ -1561,7 +1561,7 @@ async fn show_then_flush_triggers() {
                         0,
                     ),
                     Action::new(
-                        vec!["sh", "-c", &format!("echo a2 <az> >> {}", &bed.out_file)],
+                        vec!["sh", "-c", &format!("echo a2 <az> >> {}", bed.out_file)],
                         Some("10s"),
                         false,
                         "test",

@@ -161,11 +161,7 @@ impl PluginInfo for Plugin {
                     public_key,
                     EndpointAddr {
                         id: public_key,
-                        addrs: node
-                            .addresses
-                            .into_iter()
-                            .map(|addr| TransportAddr::Ip(addr))
-                            .collect(),
+                        addrs: node.addresses.into_iter().map(TransportAddr::Ip).collect(),
                     },
                 );
             }
@@ -189,7 +185,7 @@ impl PluginInfo for Plugin {
                 tx,
             };
 
-            if let Some(_) = self.init.insert(stream_name, (stream, vec![])) {
+            if self.init.insert(stream_name, (stream, vec![])).is_some() {
                 return Err("this virtual stream has already been initialized".into());
             }
 

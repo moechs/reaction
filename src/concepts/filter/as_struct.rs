@@ -12,6 +12,8 @@ use crate::concepts::{LineContext, Match, Pattern, Patterns};
 
 use super::{FilterMethodAs, PatternSet, compute_regex_with_patterns};
 
+type ComputedFields = HashMap<String, ComputedField>;
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[cfg_attr(test, derive(Default, PartialEq, Eq))]
 pub struct FilterMethodStruct {
@@ -157,7 +159,7 @@ impl Field {
     fn compute_map(
         fields: HashMap<String, Field>,
         config_patterns: &Patterns,
-    ) -> Result<(HashMap<String, ComputedField>, BTreeSet<Arc<Pattern>>), String> {
+    ) -> Result<(ComputedFields, BTreeSet<Arc<Pattern>>), String> {
         let mut inner = HashMap::default();
         let mut patterns = BTreeSet::default();
 
@@ -226,13 +228,11 @@ fn regex_matches(
 impl ComputedField {
     fn post_compute(&mut self, used_patterns: &PatternSet) {
         if let Self::Regex((_, patterns)) = self {
-            for i in 0..patterns.len() {
-                patterns[i].1 = used_patterns
+            for (pattern, index) in patterns.iter_mut() {
+                *index = used_patterns
                     .iter()
-                    .enumerate()
-                    .find(|(_, pattern)| pattern.as_ref() == patterns[i].0.as_ref())
-                    .unwrap()
-                    .0;
+                    .position(|used| used.as_ref() == pattern.as_ref())
+                    .unwrap();
             }
         }
     }
@@ -281,7 +281,7 @@ impl ComputedField {
                 return false;
             }
         }
-        return true;
+        true
     }
 }
 
@@ -319,7 +319,7 @@ impl FilterMethodAs for FilterMethodStruct {
             .collect();
 
         Ok(
-            if ComputedField::matches_all(&self.computed_fields, &value, use_ignore, &mut match_) {
+            if ComputedField::matches_all(&self.computed_fields, value, use_ignore, &mut match_) {
                 Some(match_)
             } else {
                 None

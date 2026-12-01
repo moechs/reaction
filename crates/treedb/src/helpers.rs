@@ -170,7 +170,7 @@ mod tests {
                 (time1.to_string(), 4),
                 (time2.to_string(), 0)
             ])),
-            Ok(BTreeMap::from([(time1_t.into(), 4), (time2_t.into(), 0)]))
+            Ok(BTreeMap::from([(time1_t, 4), (time2_t, 0)]))
         );
 
         assert!(to_timemap(&Value::from_iter([("1-1", time2)])).is_err());

@@ -38,7 +38,7 @@ impl From<Error> for HttpBanError {
 }
 impl From<BError> for HttpBanError {
     fn from(value: BError) -> Self {
-        HttpBanError::BadSetup(value.into())
+        HttpBanError::BadSetup(value)
     }
 }
 

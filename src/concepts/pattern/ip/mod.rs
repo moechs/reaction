@@ -687,7 +687,7 @@ mod patternip_tests {
                     let bed = TestBed::default();
                     let filter = Filter::new_static(
                         vec![Action::new(
-                            vec!["sh", "-c", &format!("echo <ip> >> {}", &bed.out_file)],
+                            vec!["sh", "-c", &format!("echo <ip> >> {}", bed.out_file)],
                             None,
                             false,
                             "test",

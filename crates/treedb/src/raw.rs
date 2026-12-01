@@ -292,7 +292,7 @@ mod tests {
 
         let contents = String::from_utf8(read(path).await.unwrap()).unwrap();
 
-        println!("{}", &contents);
+        println!("{contents}");
 
         assert_eq!(
             contents,
