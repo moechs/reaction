@@ -1,6 +1,7 @@
 use std::{
     collections::{BTreeSet, HashMap},
     process::Stdio,
+    time::Duration,
 };
 
 use futures::{FutureExt, Stream as AsyncStream, StreamExt, future::join_all};
@@ -8,7 +9,7 @@ use reaction_plugin::{StreamImpl, shutdown::ShutdownToken, time::print_duration}
 use tokio::{
     io::{AsyncBufReadExt, BufReader},
     process::{Child, ChildStderr, ChildStdout, Command},
-    time::sleep,
+    time::{Instant, sleep, timeout_at},
 };
 use tracing::{debug, error, info};
 
@@ -148,31 +149,48 @@ impl StreamManager {
     async fn start_plugin(&mut self) {
         let mut plugin = self.stream_plugin.take().unwrap();
 
+        let mut shutting_down = false;
+        let mut drain_deadline: Option<Instant> = None;
         loop {
-            match plugin.stream.recv().await {
-                Ok(Some((line, time))) => {
-                    self.handle_line(line, time.into()).await;
+            if shutting_down {
+                let deadline = *drain_deadline
+                    .get_or_insert_with(|| Instant::now() + Duration::from_millis(100));
+                match timeout_at(deadline, plugin.stream.recv()).await {
+                    Ok(Ok(Some((line, time)))) => {
+                        self.handle_line(line, time.into()).await;
+                        continue;
+                    }
+                    _ => return,
                 }
-                Err(err) => {
-                    if err.is_final() {
-                        error!(
-                            "error reading from plugin stream {}: {}",
-                            self.stream.name, err
-                        );
+            }
+
+            tokio::select! {
+                _ = self.shutdown.wait() => shutting_down = true,
+                received = plugin.stream.recv() => match received {
+                    Ok(Some((line, time))) => {
+                        self.handle_line(line, time.into()).await;
+                    }
+                    Err(err) => {
+                        if err.is_final() {
+                            error!(
+                                "error reading from plugin stream {}: {}",
+                                self.stream.name, err
+                            );
+                            return;
+                        } else {
+                            error!(
+                                "temporary error reading from plugin stream {}: {}",
+                                self.stream.name, err
+                            );
+                        }
+                    }
+                    Ok(None) => {
+                        if !self.shutdown.is_shutdown() {
+                            error!("stream {} has exited", self.stream.name);
+                        }
                         return;
-                    } else {
-                        error!(
-                            "temporary error reading from plugin stream {}: {}",
-                            self.stream.name, err
-                        );
                     }
-                }
-                Ok(None) => {
-                    if !self.shutdown.is_shutdown() {
-                        error!("stream {} has exited", self.stream.name);
-                    }
-                    return;
-                }
+                },
             }
         }
     }

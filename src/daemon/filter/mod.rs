@@ -1,19 +1,18 @@
 #[cfg(test)]
 pub mod tests;
 
-mod owner;
+pub(crate) mod owner;
 pub(crate) mod state;
 
-use std::{collections::BTreeMap, process::Stdio, sync::Arc};
+use std::{collections::BTreeMap, sync::Arc};
 
-use reaction_plugin::{ActionImpl, shutdown::ShutdownToken};
+use reaction_plugin::shutdown::ShutdownToken;
 use regex::Regex;
-use tokio::sync::{Semaphore, oneshot};
-use tracing::{Level, debug, enabled, error, info};
+use tokio::sync::oneshot;
 
 use crate::{
-    concepts::{Action, Filter, LineContext, Match, Pattern, Time},
-    daemon::{persistence::PersistenceHandle, plugin::Plugins, time::Timer},
+    concepts::{Filter, LineContext, Pattern, Time},
+    daemon::{action::ActionSchedulerHandle, persistence::PersistenceHandle},
     protocol::{Order, PatternStatus},
 };
 
@@ -45,34 +44,14 @@ const OWNER_STOPPED: &str = "filter state owner stopped";
 impl FilterManager {
     pub(crate) async fn new(
         filter: &'static Filter,
-        exec_limit: Option<Arc<Semaphore>>,
-        shutdown: ShutdownToken,
-        timer: Timer,
         persistence: &PersistenceHandle,
-        plugins: &mut Plugins,
+        scheduler: &ActionSchedulerHandle,
+        shutdown: ShutdownToken,
         now: Time,
     ) -> Result<Self, String> {
-        let mut action_plugins = BTreeMap::default();
-        for (action_name, action) in filter.actions.iter().filter(|action| action.1.is_plugin()) {
-            action_plugins.insert(
-                action_name,
-                plugins.get_action_impl(action.to_string()).ok_or_else(|| {
-                    format!("action {action} doesn't load a plugin. this is a bug!")
-                })?,
-            );
-        }
-
         let state = State::new(filter, persistence, now).await?;
         let (tx, rx) = owner_channel();
-        let owner = FilterStateOwner::new(
-            filter,
-            state,
-            exec_limit,
-            shutdown,
-            timer,
-            action_plugins,
-            rx,
-        );
+        let owner = FilterStateOwner::new(filter, state, scheduler.clone(), shutdown, rx);
         tokio::spawn(async move { owner.run().await });
 
         Ok(Self { filter, tx })
@@ -151,100 +130,6 @@ impl FilterManager {
             .await
             .unwrap_or_default()
     }
-}
-
-pub(super) fn exec_now(
-    exec_limit: Option<Arc<Semaphore>>,
-    shutdown: ShutdownToken,
-    action: &'static Action,
-    action_impl: Option<ActionImpl>,
-    m: Match,
-    t: Time,
-) {
-    tokio::spawn(async move {
-        // Move ShutdownToken in task
-        let _shutdown = shutdown;
-
-        match action_impl {
-            Some(action_impl) => {
-                info!(
-                    "{action}: run {} {:?}",
-                    action.action_type.clone().unwrap_or_default(),
-                    &m,
-                );
-
-                if let Err(err) = action_impl
-                    .tx
-                    .send(reaction_plugin::Exec {
-                        match_: m,
-                        time: t.into(),
-                    })
-                    .await
-                {
-                    error!("{action}: communication with plugin failed: {err}");
-                }
-            }
-            None => {
-                let _permit = match exec_limit {
-                    #[allow(clippy::unwrap_used)] // We know the semaphore is not closed
-                    Some(semaphore) => Some(semaphore.acquire_owned().await.unwrap()),
-                    None => None,
-                };
-
-                let mut command = action.exec(&m);
-                command.stdin(Stdio::null());
-
-                if enabled!(Level::DEBUG) {
-                    command.stderr(Stdio::piped()).stdout(Stdio::piped());
-                } else {
-                    command.stderr(Stdio::null()).stdout(Stdio::null());
-                }
-
-                info!("{action}: run {command}");
-
-                match command.spawn() {
-                    Err(err) => error!("{action}: run {command}, {err}"),
-                    Ok(mut child) => match child.wait().await {
-                        Err(err) => error!("{action}: run {command}, {err}"),
-                        Ok(exit) => {
-                            if !exit.success() {
-                                if let Some(code) = exit.code() {
-                                    error!("{action}: run {command}, code {code}");
-                                } else {
-                                    error!("{action}: run {command}, terminated by signal");
-                                }
-                                if enabled!(Level::DEBUG) {
-                                    match child.wait_with_output().await {
-                                        Err(err) => debug!(
-                                            "{action}: run {command}, could not read output: {err}",
-                                        ),
-                                        Ok(output) => {
-                                            if !output.stdout.is_empty() {
-                                                debug!(
-                                                    "{action}:     {command}, stdout: \"{}\"",
-                                                    String::from_utf8_lossy(
-                                                        output.stdout.trim_ascii()
-                                                    )
-                                                );
-                                            }
-                                            if !output.stderr.is_empty() {
-                                                debug!(
-                                                    "{action}:     {command}, stderr: \"{}\"",
-                                                    String::from_utf8_lossy(
-                                                        output.stderr.trim_ascii()
-                                                    )
-                                                );
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    },
-                }
-            }
-        }
-    });
 }
 
 impl PartialEq for FilterManager {

@@ -120,6 +120,7 @@ impl Database {
 pub struct DatabaseRotate {
     entry_tx: mpsc::Sender<Order>,
 }
+
 impl DatabaseRotate {
     /// Rotate the database.
     /// During the rotation process, the database stops processing new entries.

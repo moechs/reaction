@@ -3,14 +3,14 @@ use std::{collections::BTreeMap, sync::Arc};
 #[cfg(test)]
 use std::{collections::BTreeSet, ops::Deref};
 
-use reaction_plugin::{ActionImpl, shutdown::ShutdownToken};
+use reaction_plugin::shutdown::ShutdownToken;
 use regex::Regex;
 use tokio::sync::{mpsc, oneshot};
 use tracing::{error, info};
 
 use crate::{
     concepts::{Action, Duplicate, Filter, LineContext, Match, Pattern, Time},
-    daemon::time::Timer,
+    daemon::action::ActionSchedulerHandle,
     protocol::{Order, PatternStatus},
 };
 
@@ -103,31 +103,24 @@ pub fn owner_channel() -> (OwnerSender, mpsc::Receiver<OwnerMessage>) {
 pub struct FilterStateOwner {
     filter: &'static Filter,
     state: State,
-    exec_limit: Option<Arc<tokio::sync::Semaphore>>,
+    scheduler: ActionSchedulerHandle,
     shutdown: ShutdownToken,
-    timer: Timer,
-    action_plugins: BTreeMap<&'static String, ActionImpl>,
     rx: mpsc::Receiver<OwnerMessage>,
 }
 
 impl FilterStateOwner {
-    #[allow(clippy::too_many_arguments)]
     pub fn new(
         filter: &'static Filter,
         state: State,
-        exec_limit: Option<Arc<tokio::sync::Semaphore>>,
+        scheduler: ActionSchedulerHandle,
         shutdown: ShutdownToken,
-        timer: Timer,
-        action_plugins: BTreeMap<&'static String, ActionImpl>,
         rx: mpsc::Receiver<OwnerMessage>,
     ) -> Self {
         Self {
             filter,
             state,
-            exec_limit,
+            scheduler,
             shutdown,
-            timer,
-            action_plugins,
             rx,
         }
     }
@@ -183,7 +176,9 @@ impl FilterStateOwner {
                 exiting,
             } => {
                 if self.state.decrement_trigger(&m, t, exiting).await {
-                    self.exec_now(action, m, t);
+                    self.scheduler
+                        .execute(action, m, t, self.shutdown.clone())
+                        .await;
                 }
             }
             #[cfg(test)]
@@ -344,7 +339,9 @@ impl FilterStateOwner {
                                 .push(action_time.pretty());
 
                             if let Order::Flush = order {
-                                self.exec_now(action, m.clone(), t);
+                                self.scheduler
+                                    .execute(action, m.clone(), t, self.shutdown.clone())
+                                    .await;
                             }
                         }
                     }
@@ -384,29 +381,14 @@ impl FilterStateOwner {
 
             if exec_time <= now {
                 if self.state.decrement_trigger(&m, t, false).await {
-                    self.exec_now(action, m, t);
+                    self.scheduler
+                        .execute(action, m, t, self.shutdown.clone())
+                        .await;
                 }
             } else {
-                let tx = owner_tx.clone();
-                let timer = self.timer.clone();
-                let shutdown = self.shutdown.clone();
-                tokio::spawn(async move {
-                    let dur = exec_time - now;
-                    let exiting = tokio::select! {
-                        _ = timer.sleep(dur.into()) => false,
-                        _ = shutdown.wait() => true,
-                    };
-                    if !exiting || action.on_exit {
-                        let _ = tx
-                            .send(OwnerMessage::TimerExpired {
-                                action,
-                                m,
-                                t,
-                                exiting,
-                            })
-                            .await;
-                    }
-                });
+                self.scheduler
+                    .schedule(action, m, t, now, owner_tx.clone(), self.shutdown.clone())
+                    .await;
             }
         }
     }
@@ -451,18 +433,6 @@ impl FilterStateOwner {
                 }
             }
         }
-    }
-
-    fn exec_now(&self, action: &'static Action, m: Match, t: Time) {
-        let action_impl = self.action_plugins.get(&action.name).cloned();
-        super::exec_now(
-            self.exec_limit.clone(),
-            self.shutdown.clone(),
-            action,
-            action_impl,
-            m,
-            t,
-        );
     }
 
     #[cfg(test)]

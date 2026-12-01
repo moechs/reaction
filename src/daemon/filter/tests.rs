@@ -18,7 +18,7 @@ use super::{
 };
 use crate::{
     concepts::{Action, Duplicate, Filter, LineContext, Pattern, Patterns, Time, now},
-    daemon::{persistence::spawn_persistence_actor, plugin::Plugins, time::Timer},
+    daemon::{action::spawn_action_scheduler, persistence::spawn_persistence_actor, time::Timer},
     protocol::{Order, PatternStatus},
     tests::TempDatabase,
 };
@@ -104,23 +104,16 @@ impl TestBed {
         let persistence = spawn_persistence_actor(db.into_inner()).unwrap();
         let controller = ShutdownController::new();
         let semaphore = Arc::new(Semaphore::new(1));
+        let scheduler = spawn_action_scheduler(Some(semaphore.clone()), timer, BTreeMap::new());
         let test_bed2 = TestBed2 {
             _out_path: self._out_path,
             out_file: self.out_file,
             az_patterns: self.az_patterns,
             ip_patterns: self.ip_patterns,
             now,
-            manager: FilterManager::new(
-                filter,
-                Some(semaphore.clone()),
-                controller.token(),
-                timer,
-                &persistence,
-                &mut Plugins::default(),
-                now,
-            )
-            .await
-            .unwrap(),
+            manager: FilterManager::new(filter, &persistence, &scheduler, controller.token(), now)
+                .await
+                .unwrap(),
             semaphore,
         };
         test_bed2.manager.start(now).await;

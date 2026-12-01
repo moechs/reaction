@@ -1,5 +1,5 @@
 use std::{
-    collections::HashMap,
+    collections::{BTreeMap, HashMap},
     error::Error,
     io::IsTerminal,
     path::PathBuf,
@@ -22,6 +22,7 @@ use tracing::{Level, debug, error, info, warn};
 use treedb::Database;
 
 use crate::concepts::Config;
+use action::spawn_action_scheduler;
 use filter::FilterManager;
 pub use filter::React;
 use persistence::{PersistenceHandle, spawn_persistence_actor};
@@ -33,6 +34,7 @@ use time::{TimeSource, Timer};
 #[cfg(test)]
 pub use filter::tests;
 
+mod action;
 mod filter;
 mod persistence;
 mod plugin;
@@ -166,6 +168,20 @@ async fn daemon_start(
             n => Some(Arc::new(Semaphore::new(n))),
         };
 
+        let mut action_plugins = BTreeMap::new();
+        for stream in config.streams.values() {
+            for filter in stream.filters.values() {
+                for action in filter.actions.values().filter(|action| action.is_plugin()) {
+                    let name = action.to_string();
+                    let plugin = plugins.get_action_impl(name.clone()).ok_or_else(|| {
+                        format!("action {name} doesn't load a plugin. this is a bug!")
+                    })?;
+                    action_plugins.insert(name, plugin);
+                }
+            }
+        }
+        let scheduler = spawn_action_scheduler(exec_limit, timer.clone(), action_plugins);
+
         // Filter managers
         let now = time_source.now();
         let mut state = HashMap::new();
@@ -173,16 +189,9 @@ async fn daemon_start(
         for stream in config.streams.values() {
             let mut filter_managers = HashMap::new();
             for filter in stream.filters.values() {
-                let manager = FilterManager::new(
-                    filter,
-                    exec_limit.clone(),
-                    shutdown.clone(),
-                    timer.clone(),
-                    &persistence,
-                    &mut plugins,
-                    now,
-                )
-                .await?;
+                let manager =
+                    FilterManager::new(filter, &persistence, &scheduler, shutdown.clone(), now)
+                        .await?;
                 filter_managers.insert(filter, manager);
             }
             state.insert(stream, filter_managers.clone());

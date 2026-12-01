@@ -427,8 +427,12 @@ mod tests {
 
     use crate::{
         concepts::{Filter, Pattern, Patterns, Stream},
-        daemon::{filter::FilterManager, plugin::Plugins},
-        daemon::{persistence::spawn_persistence_actor, time::Timer},
+        daemon::{
+            action::{ActionSchedulerHandle, spawn_action_scheduler},
+            filter::FilterManager,
+            persistence::spawn_persistence_actor,
+            time::Timer,
+        },
         tests::TempDatabase,
     };
 
@@ -639,6 +643,7 @@ mod tests {
     async fn sample_state() -> SharedState {
         let db = TempDatabase::default().await;
         let persistence = spawn_persistence_actor(db.into_inner()).unwrap();
+        let scheduler = spawn_action_scheduler(None, Timer::production(), BTreeMap::new());
         let patterns = sample_patterns();
 
         let filter1: &'static Filter = Box::leak(Box::new(Filter {
@@ -673,17 +678,16 @@ mod tests {
 
         async fn pair(
             persistence: &crate::daemon::persistence::PersistenceHandle,
+            scheduler: &ActionSchedulerHandle,
             filter: &'static Filter,
         ) -> (&'static Filter, FilterManager) {
             (
                 filter,
                 FilterManager::new(
                     filter,
-                    None,
-                    ShutdownController::new().token(),
-                    Timer::production(),
                     persistence,
-                    &mut Plugins::default(),
+                    scheduler,
+                    ShutdownController::new().token(),
                     now(),
                 )
                 .await
@@ -695,15 +699,15 @@ mod tests {
             (
                 stream1,
                 HashMap::from([
-                    pair(&persistence, filter1).await,
-                    pair(&persistence, filter2).await,
+                    pair(&persistence, &scheduler, filter1).await,
+                    pair(&persistence, &scheduler, filter2).await,
                 ]),
             ),
             (
                 stream2,
                 HashMap::from([
-                    pair(&persistence, filter3).await,
-                    pair(&persistence, filter4).await,
+                    pair(&persistence, &scheduler, filter3).await,
+                    pair(&persistence, &scheduler, filter4).await,
                 ]),
             ),
         ])
