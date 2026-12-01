@@ -1,9 +1,12 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use serde_json::Value;
-use treedb::{Database, Tree, helpers::*};
+use treedb::helpers::*;
 
-use crate::concepts::{Filter, Match, MatchTime, Time};
+use crate::{
+    concepts::{Filter, Match, MatchTime, Time},
+    daemon::persistence::{OrderedTimesTree, PersistenceHandle, TriggersTree},
+};
 
 pub fn filter_ordered_times_db_name(filter: &Filter) -> String {
     format!(
@@ -49,54 +52,20 @@ pub struct State {
     ///     println!("{s}");
     /// }
     /// ```
-    pub ordered_times: Tree<Time, Match>,
+    pub ordered_times: OrderedTimesTree,
     /// Saves all the current Triggers for this Filter
     /// Persisted
-    pub triggers: Tree<Match, BTreeMap<Time, u64>>,
+    pub triggers: TriggersTree,
 }
 
 impl State {
     pub async fn new(
         filter: &'static Filter,
-        db: &mut Database,
+        persistence: &PersistenceHandle,
         now: Time,
     ) -> Result<Self, String> {
-        let ordered_times = db
-            .open_tree(
-                filter_ordered_times_db_name(filter),
-                filter.retry_period.unwrap_or_default(),
-                |(key, value)| Ok((to_time(&key)?, to_match(&value)?)),
-            )
-            .await?;
-        let mut triggers = db
-            .open_tree(
-                filter_triggers_db_name(filter),
-                filter.longuest_action_duration,
-                |(key, value)| Ok((to_match(&key)?, to_timemap(&value)?)),
-            )
-            .await?;
-        if triggers.is_empty() {
-            let old_triggers = db
-                .open_tree(
-                    filter_triggers_old_db_name(filter),
-                    filter.longuest_action_duration,
-                    |(key, value)| Ok((to_matchtime(&key)?, to_u64(&value)?)),
-                )
-                .await?;
-            for (mt, n) in old_triggers.iter() {
-                triggers
-                    .fetch_update(mt.m.clone(), |map| {
-                        Some(match map {
-                            None => [(mt.t, *n)].into(),
-                            Some(mut map) => {
-                                map.insert(mt.t, *n);
-                                map
-                            }
-                        })
-                    })
-                    .await;
-            }
-        }
+        persistence.migrate_filter(filter).await?;
+        let (ordered_times, triggers) = persistence.open_filter(filter).await?;
         let mut this = Self {
             filter,
             has_after: !filter.longuest_action_duration.is_zero(),
@@ -257,6 +226,7 @@ mod tests {
         concepts::{
             Action, Duplicate, Filter, MatchTime, Pattern, Time, filter_tests::ok_filter, now,
         },
+        daemon::persistence::spawn_persistence_actor,
         tests::TempDatabase,
     };
 
@@ -347,7 +317,7 @@ mod tests {
         ];
 
         for trigger_db in triggers {
-            let mut db = TempDatabase::from_loaded_db(HashMap::from([
+            let db = TempDatabase::from_loaded_db(HashMap::from([
                 (
                     "filter_ordered_times_s1.f1".into(),
                     HashMap::from([
@@ -365,7 +335,8 @@ mod tests {
             ]))
             .await;
 
-            let state = State::new(filter, &mut db, now).await.unwrap();
+            let persistence = spawn_persistence_actor(db.into_inner()).unwrap();
+            let state = State::new(filter, &persistence, now).await.unwrap();
 
             assert_eq!(
                 state.ordered_times.tree(),
@@ -406,8 +377,9 @@ mod tests {
         let now_less_1s = now - Time::from_secs(1);
         let now_less_4s = now - Time::from_secs(4);
 
-        let mut db = TempDatabase::default().await;
-        let mut state = State::new(filter, &mut db, now).await.unwrap();
+        let db = TempDatabase::default().await;
+        let persistence = spawn_persistence_actor(db.into_inner()).unwrap();
+        let mut state = State::new(filter, &persistence, now).await.unwrap();
 
         assert!(state.ordered_times.tree().is_empty());
         assert!(state.matches.is_empty());
@@ -447,8 +419,9 @@ mod tests {
         let one = vec!["one".into()];
         let now = now();
 
-        let mut db = TempDatabase::default().await;
-        let mut state = State::new(filter, &mut db, now).await.unwrap();
+        let db = TempDatabase::default().await;
+        let persistence = spawn_persistence_actor(db.into_inner()).unwrap();
+        let mut state = State::new(filter, &persistence, now).await.unwrap();
 
         assert!(state.triggers.tree().is_empty());
 
@@ -501,8 +474,9 @@ mod tests {
         let now = now();
         let now_plus_1s = now + Time::from_secs(1);
 
-        let mut db = TempDatabase::default().await;
-        let mut state = State::new(filter, &mut db, now).await.unwrap();
+        let db = TempDatabase::default().await;
+        let persistence = spawn_persistence_actor(db.into_inner()).unwrap();
+        let mut state = State::new(filter, &persistence, now).await.unwrap();
 
         assert!(state.triggers.tree().is_empty());
 

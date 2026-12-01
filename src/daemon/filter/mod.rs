@@ -2,7 +2,7 @@
 pub mod tests;
 
 mod owner;
-mod state;
+pub(crate) mod state;
 
 use std::{collections::BTreeMap, process::Stdio, sync::Arc};
 
@@ -10,11 +10,10 @@ use reaction_plugin::{ActionImpl, shutdown::ShutdownToken};
 use regex::Regex;
 use tokio::sync::{Semaphore, oneshot};
 use tracing::{Level, debug, enabled, error, info};
-use treedb::Database;
 
 use crate::{
     concepts::{Action, Filter, LineContext, Match, Pattern, Time},
-    daemon::{plugin::Plugins, time::Timer},
+    daemon::{persistence::PersistenceHandle, plugin::Plugins, time::Timer},
     protocol::{Order, PatternStatus},
 };
 
@@ -44,12 +43,12 @@ pub enum React {
 const OWNER_STOPPED: &str = "filter state owner stopped";
 
 impl FilterManager {
-    pub async fn new(
+    pub(crate) async fn new(
         filter: &'static Filter,
         exec_limit: Option<Arc<Semaphore>>,
         shutdown: ShutdownToken,
         timer: Timer,
-        db: &mut Database,
+        persistence: &PersistenceHandle,
         plugins: &mut Plugins,
         now: Time,
     ) -> Result<Self, String> {
@@ -63,7 +62,7 @@ impl FilterManager {
             );
         }
 
-        let state = State::new(filter, db, now).await?;
+        let state = State::new(filter, persistence, now).await?;
         let (tx, rx) = owner_channel();
         let owner = FilterStateOwner::new(
             filter,

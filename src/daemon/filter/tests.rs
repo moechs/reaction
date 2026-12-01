@@ -18,7 +18,7 @@ use super::{
 };
 use crate::{
     concepts::{Action, Duplicate, Filter, LineContext, Pattern, Patterns, Time, now},
-    daemon::{plugin::Plugins, time::Timer},
+    daemon::{persistence::spawn_persistence_actor, plugin::Plugins, time::Timer},
     protocol::{Order, PatternStatus},
     tests::TempDatabase,
 };
@@ -97,10 +97,11 @@ impl TestBed {
         db: Option<TempDatabase>,
         timer: Timer,
     ) -> TestBed2 {
-        let mut db = match db {
+        let db = match db {
             Some(db) => db,
             None => TempDatabase::default().await,
         };
+        let persistence = spawn_persistence_actor(db.into_inner()).unwrap();
         let controller = ShutdownController::new();
         let semaphore = Arc::new(Semaphore::new(1));
         let test_bed2 = TestBed2 {
@@ -114,7 +115,7 @@ impl TestBed {
                 Some(semaphore.clone()),
                 controller.token(),
                 timer,
-                &mut db,
+                &persistence,
                 &mut Plugins::default(),
                 now,
             )

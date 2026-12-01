@@ -78,6 +78,10 @@ impl TempDatabase {
             .unwrap();
         TempDatabase { _tempdir, db }
     }
+
+    pub fn into_inner(self) -> Database {
+        self.db
+    }
 }
 
 impl Deref for TempDatabase {

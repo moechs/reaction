@@ -6,11 +6,12 @@
 
 ## Current state
 
-- Status: WP0 and WP1 complete.
+- Status: WP0, WP1 and WP2 complete.
 - Active work package: none.
 - Implementation merged to `main`: none.
 - WP1 result: `FilterStateOwner` is the sole owner of each filter's `State`; stream, socket and timer access goes through a bounded message channel; `Arc<Mutex<State>>` is removed; `TimeSource` and `Timer` are injected with unit coverage.
-- Next step: start WP2 — introduce `PersistenceActor`, idempotent migration and the failure policy.
+- WP2 result: `PersistenceActor` owns database handles, serializes tree writes, performs idempotent trigger migration and records write/rotate failures; `rotate` keeps enqueue semantics.
+- Next step: start WP3 — introduce `ActionScheduler` and explicit action lifetime ownership.
 - Differential harness: `tests/differential/run.sh`, `tests/differential/negative_test.sh` and B01–B28 fixtures under `tests/differential/fixtures/`.
 - CI gate: `.github/workflows/v3-ci.yml`.
 
@@ -43,6 +44,9 @@ Documentation work that must be finished before V3 is considered complete:
 | 2026-12-02 | WP1 | `cargo clippy --locked --workspace --all-targets --exclude reaction-plugin-ipset --exclude reaction-plugin-nftables -- -D warnings` | pass; full workspace gate not run locally because `libipset-dev` is unavailable | working tree |
 | 2026-12-02 | WP1 | `RUST_TEST_THREADS=1 cargo test --locked --workspace --exclude reaction-plugin-ipset --exclude reaction-plugin-nftables` | pass | working tree |
 | 2026-12-02 | WP1 | `tests/differential/run.sh` | pass, 28 fixtures | working tree |
+| 2026-12-02 | WP2 | `cargo clippy --locked -p reaction --all-targets -- -D warnings` | pass | working tree |
+| 2026-12-02 | WP2 | `RUST_TEST_THREADS=1 cargo test --locked --workspace --exclude reaction-plugin-ipset --exclude reaction-plugin-nftables` | pass | working tree |
+| 2026-12-02 | WP2 | `tests/differential/run.sh` | pass, 28 fixtures | working tree |
 
 ## Merge log
 

@@ -19,11 +19,12 @@ use tokio::{
     time::interval,
 };
 use tracing::{Level, debug, error, info, warn};
-use treedb::{Database, DatabaseRotate};
+use treedb::Database;
 
 use crate::concepts::Config;
 use filter::FilterManager;
 pub use filter::React;
+use persistence::{PersistenceHandle, spawn_persistence_actor};
 use plugin::Plugins;
 use socket::Socket;
 use stream::StreamManager;
@@ -33,6 +34,7 @@ use time::{TimeSource, Timer};
 pub use filter::tests;
 
 mod filter;
+mod persistence;
 mod plugin;
 mod socket;
 mod stream;
@@ -152,7 +154,8 @@ async fn daemon_start(
         task_tracker,
     )
     .await?;
-    let db_rotate = db.get_rotate()?;
+    let db_error_rx = db.take_error_rx();
+    let persistence = spawn_persistence_actor(db)?;
     let time_source = TimeSource::production();
     let timer = Timer::production();
 
@@ -175,7 +178,7 @@ async fn daemon_start(
                     exec_limit.clone(),
                     shutdown.clone(),
                     timer.clone(),
-                    &mut db,
+                    &persistence,
                     &mut plugins,
                     now,
                 )
@@ -199,7 +202,7 @@ async fn daemon_start(
     };
 
     // Handle if DB fails
-    handle_db(shutdown_delegate, db_failed, db);
+    handle_db(shutdown_delegate, db_failed, db_error_rx);
 
     // Open socket and run task
     let socket = Socket::open(socket).await?;
@@ -208,7 +211,7 @@ async fn daemon_start(
         state,
         time_source,
         shutdown.clone(),
-        db_rotate.clone(),
+        persistence.clone(),
     );
 
     // all core systems started, we can run start commands
@@ -222,7 +225,11 @@ async fn daemon_start(
     plugins.manager();
 
     // Start db rotation at regular interval
-    state_rotation(shutdown.clone(), config.state_rotation_interval, db_rotate);
+    state_rotation(
+        shutdown.clone(),
+        config.state_rotation_interval,
+        persistence,
+    );
 
     // Start Stream managers
     let stream_task_handles = stream_managers.into_iter().filter_map(|stream_manager| {
@@ -240,7 +247,7 @@ async fn daemon_start(
 fn state_rotation(
     shutdown: ShutdownToken,
     state_rotation_interval: Option<Duration>,
-    mut db: DatabaseRotate,
+    persistence: PersistenceHandle,
 ) {
     if let Some(duration) = state_rotation_interval {
         let mut interval = interval(duration);
@@ -251,7 +258,7 @@ fn state_rotation(
             loop {
                 tokio::select! {
                     _ = interval.tick() => {
-                        let _ = db.rotate().await;
+                        let _ = persistence.rotate().await;
                     }
                     _ = shutdown.wait() => {
                         break;
@@ -262,9 +269,13 @@ fn state_rotation(
     }
 }
 
-fn handle_db(shutdown: ShutdownDelegate, db_failed: Arc<AtomicBool>, db: Database) {
+fn handle_db(
+    shutdown: ShutdownDelegate,
+    db_failed: Arc<AtomicBool>,
+    error_rx: treedb::DatabaseErrorReceiver,
+) {
     tokio::spawn(async move {
-        match db.error_rx.await {
+        match error_rx.await {
             Ok(Ok(())) => return,
             Ok(Err(err)) => {
                 error!("Database task failed: {err}");

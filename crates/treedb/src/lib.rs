@@ -103,6 +103,12 @@ impl Database {
         })
     }
 
+    /// Take the receiver that reports background database task failures.
+    pub fn take_error_rx(&mut self) -> DatabaseErrorReceiver {
+        let (_tx, rx) = oneshot::channel();
+        std::mem::replace(&mut self.error_rx, rx)
+    }
+
     /// Permit to close DB's channel.
     /// The DB closes either when this function is called, or when the [`CancellationToken`] is cancelled.
     pub fn quit(self) -> DatabaseErrorReceiver {

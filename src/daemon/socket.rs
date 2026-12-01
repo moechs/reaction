@@ -15,11 +15,10 @@ use tokio_util::{
     codec::{FramedRead, FramedWrite, LengthDelimitedCodec},
 };
 use tracing::{error, warn};
-use treedb::DatabaseRotate;
 
 use crate::{
     concepts::{Config, Filter, Pattern, Patterns, Stream},
-    daemon::time::TimeSource,
+    daemon::{persistence::PersistenceHandle, time::TimeSource},
     protocol::{ClientRequest, ClientStatus, DaemonResponse, Order},
 };
 
@@ -230,7 +229,7 @@ fn compute_patterns(
 async fn answer_order(
     config: &'static Config,
     shared_state: &SharedState,
-    db_rotate: &mut DatabaseRotate,
+    persistence: &PersistenceHandle,
     options: ClientRequest,
     time_source: &TimeSource,
 ) -> DaemonResponse {
@@ -252,7 +251,7 @@ async fn answer_order(
         )
         .await
     } else if let Order::Rotate = options.order {
-        match db_rotate.rotate().await {
+        match persistence.rotate().await {
             Ok(()) => DaemonResponse::Ok(()),
             Err(err) => DaemonResponse::Err(err),
         }
@@ -318,7 +317,7 @@ impl Socket {
         shared_state: SharedState,
         time_source: TimeSource,
         shutdown: ShutdownToken,
-        db_rotate: DatabaseRotate,
+        persistence: PersistenceHandle,
     ) {
         tokio::spawn(async move {
             let shared_state = Arc::new(shared_state);
@@ -342,7 +341,7 @@ impl Socket {
                                 }
                                 let shared_state = Arc::clone(&shared_state);
                                 let time_source = time_source.clone();
-                                let mut db_rotate = db_rotate.clone();
+                                let persistence = persistence.clone();
                                 tokio::spawn(async move {
                                     let (read, write) = conn.into_split();
                                     // The 64 KiB limit applies to untrusted requests only.
@@ -378,7 +377,7 @@ impl Socket {
                                         let response = answer_order(
                                             config,
                                             &shared_state,
-                                            &mut db_rotate,
+                                            &persistence,
                                             request,
                                             &time_source,
                                         ).await;
@@ -416,7 +415,6 @@ impl Socket {
 mod tests {
     use std::{
         collections::{BTreeMap, BTreeSet, HashMap},
-        ops::DerefMut,
         path::PathBuf,
         sync::Arc,
     };
@@ -429,8 +427,8 @@ mod tests {
 
     use crate::{
         concepts::{Filter, Pattern, Patterns, Stream},
-        daemon::time::Timer,
         daemon::{filter::FilterManager, plugin::Plugins},
+        daemon::{persistence::spawn_persistence_actor, time::Timer},
         tests::TempDatabase,
     };
 
@@ -639,7 +637,8 @@ mod tests {
     }
 
     async fn sample_state() -> SharedState {
-        let mut db = TempDatabase::default().await;
+        let db = TempDatabase::default().await;
+        let persistence = spawn_persistence_actor(db.into_inner()).unwrap();
         let patterns = sample_patterns();
 
         let filter1: &'static Filter = Box::leak(Box::new(Filter {
@@ -673,7 +672,7 @@ mod tests {
         }));
 
         async fn pair(
-            db: &mut TempDatabase,
+            persistence: &crate::daemon::persistence::PersistenceHandle,
             filter: &'static Filter,
         ) -> (&'static Filter, FilterManager) {
             (
@@ -683,7 +682,7 @@ mod tests {
                     None,
                     ShutdownController::new().token(),
                     Timer::production(),
-                    db.deref_mut(),
+                    persistence,
                     &mut Plugins::default(),
                     now(),
                 )
@@ -695,11 +694,17 @@ mod tests {
         HashMap::from([
             (
                 stream1,
-                HashMap::from([pair(&mut db, filter1).await, pair(&mut db, filter2).await]),
+                HashMap::from([
+                    pair(&persistence, filter1).await,
+                    pair(&persistence, filter2).await,
+                ]),
             ),
             (
                 stream2,
-                HashMap::from([pair(&mut db, filter3).await, pair(&mut db, filter4).await]),
+                HashMap::from([
+                    pair(&persistence, filter3).await,
+                    pair(&persistence, filter4).await,
+                ]),
             ),
         ])
     }
