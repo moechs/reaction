@@ -21,12 +21,13 @@ use tokio::{
 use tracing::{Level, debug, error, info, warn};
 use treedb::{Database, DatabaseRotate};
 
-use crate::concepts::{Config, now};
+use crate::concepts::Config;
 use filter::FilterManager;
 pub use filter::React;
 use plugin::Plugins;
 use socket::Socket;
 use stream::StreamManager;
+use time::{TimeSource, Timer};
 
 #[cfg(test)]
 pub use filter::tests;
@@ -35,6 +36,7 @@ mod filter;
 mod plugin;
 mod socket;
 mod stream;
+pub mod time;
 mod utils;
 
 pub async fn daemon(
@@ -151,6 +153,8 @@ async fn daemon_start(
     )
     .await?;
     let db_rotate = db.get_rotate()?;
+    let time_source = TimeSource::production();
+    let timer = Timer::production();
 
     let (state, stream_managers) = {
         // Semaphore limiting action execution concurrency
@@ -160,7 +164,7 @@ async fn daemon_start(
         };
 
         // Filter managers
-        let now = now();
+        let now = time_source.now();
         let mut state = HashMap::new();
         let mut stream_managers = Vec::new();
         for stream in config.streams.values() {
@@ -170,6 +174,7 @@ async fn daemon_start(
                     filter,
                     exec_limit.clone(),
                     shutdown.clone(),
+                    timer.clone(),
                     &mut db,
                     &mut plugins,
                     now,
@@ -180,7 +185,14 @@ async fn daemon_start(
             state.insert(stream, filter_managers.clone());
 
             stream_managers.push(
-                StreamManager::new(stream, filter_managers, shutdown.clone(), &mut plugins).await?,
+                StreamManager::new(
+                    stream,
+                    filter_managers,
+                    time_source.clone(),
+                    shutdown.clone(),
+                    &mut plugins,
+                )
+                .await?,
             );
         }
         (state, stream_managers)
@@ -191,7 +203,13 @@ async fn daemon_start(
 
     // Open socket and run task
     let socket = Socket::open(socket).await?;
-    socket.manager(config, state, shutdown.clone(), db_rotate.clone());
+    socket.manager(
+        config,
+        state,
+        time_source,
+        shutdown.clone(),
+        db_rotate.clone(),
+    );
 
     // all core systems started, we can run start commands
     *config_started = true;

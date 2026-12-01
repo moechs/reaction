@@ -6,10 +6,11 @@
 
 ## Current state
 
-- Status: WP0 complete.
-- Active work package: none.
+- Status: WP0 complete; WP1 in progress.
+- Active work package: WP1 — `FilterStateOwner` and time injection.
 - Implementation merged to `main`: none.
-- Next step: start WP1 — introduce `FilterStateOwner` and inject `TimeSource`/`Timer`.
+- WP1 progress: `TimeSource` and `Timer` are injected into daemon startup, stream time sampling, socket command timestamps and delayed action timers. `FilterStateOwner` has not been introduced yet.
+- Next step: move filter state behind `FilterStateOwner` and remove `Arc<Mutex<State>>` from `FilterManager`.
 - Differential harness: `tests/differential/run.sh`, `tests/differential/negative_test.sh` and B01–B28 fixtures under `tests/differential/fixtures/`.
 - CI gate: `.github/workflows/v3-ci.yml`.
 
@@ -35,6 +36,9 @@ Documentation work that must be finished before V3 is considered complete:
 | 2026-12-01 | WP0 | `target/release/reaction test-config -c <copy of config/example.jsonnet>` | pass | working tree |
 | 2026-12-01 | WP0 | `tests/differential/run.sh` | pass, 28 fixtures | working tree |
 | 2026-12-01 | WP0 | `tests/differential/negative_test.sh` | pass | working tree |
+| 2026-12-01 | WP1 | `cargo clippy --locked -p reaction --all-targets -- -D warnings` | pass | working tree |
+| 2026-12-01 | WP1 | `RUST_TEST_THREADS=1 cargo test --locked --workspace --exclude reaction-plugin-ipset --exclude reaction-plugin-nftables` | pass | working tree |
+| 2026-12-01 | WP1 | `tests/differential/run.sh` | pass, 28 fixtures | working tree |
 
 ## Merge log
 

@@ -13,8 +13,8 @@ use tokio::{
 use tracing::{debug, error, info};
 
 use crate::{
-    concepts::{Behavior, Filter, FinallyBehavior, LineContext, Stream, Time, now},
-    daemon::{filter::FilterManager, plugin::Plugins, utils::kill_child},
+    concepts::{Behavior, Filter, FinallyBehavior, LineContext, Stream, Time},
+    daemon::{filter::FilterManager, plugin::Plugins, time::TimeSource, utils::kill_child},
 };
 
 /// Converts bytes to line string, discarding invalid utf8 sequences and newlines at the end
@@ -49,6 +49,7 @@ pub struct StreamManager {
     no_regex_filter_managers: Vec<FilterManager>,
     stream: &'static Stream,
     stream_plugin: Option<StreamImpl>,
+    time_source: TimeSource,
     shutdown: ShutdownToken,
 }
 
@@ -56,6 +57,7 @@ impl StreamManager {
     pub async fn new(
         stream: &'static Stream,
         filter_managers: HashMap<&'static Filter, FilterManager>,
+        time_source: TimeSource,
         shutdown: ShutdownToken,
         plugins: &mut Plugins,
     ) -> Result<Self, String> {
@@ -104,6 +106,7 @@ impl StreamManager {
             no_regex_filter_managers,
             stream,
             stream_plugin,
+            time_source,
             shutdown,
         })
     }
@@ -117,7 +120,7 @@ impl StreamManager {
 
     pub async fn start(mut self) {
         // First start FilterManagers persisted actions
-        let now = now();
+        let now = self.time_source.now();
 
         let unique_filter_managers: BTreeSet<_> = self
             .regex_index_to_filter_manager
@@ -260,7 +263,7 @@ impl StreamManager {
         loop {
             match lines.next().await {
                 Some(Ok(line)) => {
-                    let now = now();
+                    let now = self.time_source.now();
                     self.handle_line(line, now).await;
                 }
                 Some(Err(err)) => {

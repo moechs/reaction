@@ -18,7 +18,8 @@ use tracing::{error, warn};
 use treedb::DatabaseRotate;
 
 use crate::{
-    concepts::{Config, Filter, Pattern, Patterns, Stream, now},
+    concepts::{Config, Filter, Pattern, Patterns, Stream},
+    daemon::time::TimeSource,
     protocol::{ClientRequest, ClientStatus, DaemonResponse, Order},
 };
 
@@ -87,6 +88,7 @@ async fn handle_trigger_order(
     filter_name: Option<String>,
     patterns: BTreeMap<Arc<Pattern>, String>,
     shared_state: &SharedState,
+    time_source: &TimeSource,
 ) -> DaemonResponse {
     // Check names existence
     let (stream_name, filter_name) = match (stream_name, filter_name) {
@@ -130,7 +132,10 @@ async fn handle_trigger_order(
         }
     };
 
-    match filter_manager.handle_trigger(patterns, now()).await {
+    match filter_manager
+        .handle_trigger(patterns, time_source.now())
+        .await
+    {
         Ok(()) => DaemonResponse::Ok(()),
         Err(err) => DaemonResponse::Err(err),
     }
@@ -176,8 +181,9 @@ async fn handle_show_or_flush_order(
     patterns: BTreeMap<Arc<Pattern>, Regex>,
     order: Order,
     shared_state: &SharedState,
+    time_source: &TimeSource,
 ) -> DaemonResponse {
-    let now = now();
+    let now = time_source.now();
     let mut cs = ClientStatus::new();
     for (stream, filters) in stream_filter_iter(&stream_name, &filter_name, &patterns, shared_state)
     {
@@ -226,6 +232,7 @@ async fn answer_order(
     shared_state: &SharedState,
     db_rotate: &mut DatabaseRotate,
     options: ClientRequest,
+    time_source: &TimeSource,
 ) -> DaemonResponse {
     // Compute options
     let (stream_name, filter_name) = split_stream_name(options.stream_filter);
@@ -236,7 +243,14 @@ async fn answer_order(
     };
 
     if let Order::Trigger = options.order {
-        handle_trigger_order(stream_name, filter_name, patterns, shared_state).await
+        handle_trigger_order(
+            stream_name,
+            filter_name,
+            patterns,
+            shared_state,
+            time_source,
+        )
+        .await
     } else if let Order::Rotate = options.order {
         match db_rotate.rotate().await {
             Ok(()) => DaemonResponse::Ok(()),
@@ -264,6 +278,7 @@ async fn answer_order(
             patterns,
             options.order,
             shared_state,
+            time_source,
         )
         .await
     }
@@ -301,6 +316,7 @@ impl Socket {
         self,
         config: &'static Config,
         shared_state: SharedState,
+        time_source: TimeSource,
         shutdown: ShutdownToken,
         db_rotate: DatabaseRotate,
     ) {
@@ -325,6 +341,7 @@ impl Socket {
                                     continue;
                                 }
                                 let shared_state = Arc::clone(&shared_state);
+                                let time_source = time_source.clone();
                                 let mut db_rotate = db_rotate.clone();
                                 tokio::spawn(async move {
                                     let (read, write) = conn.into_split();
@@ -363,6 +380,7 @@ impl Socket {
                                             &shared_state,
                                             &mut db_rotate,
                                             request,
+                                            &time_source,
                                         ).await;
                                         let encoded_response = or_return!(
                                             "failed to serialize response",
@@ -411,6 +429,7 @@ mod tests {
 
     use crate::{
         concepts::{Filter, Pattern, Patterns, Stream},
+        daemon::time::Timer,
         daemon::{filter::FilterManager, plugin::Plugins},
         tests::TempDatabase,
     };
@@ -663,6 +682,7 @@ mod tests {
                     filter,
                     None,
                     ShutdownController::new().token(),
+                    Timer::production(),
                     db.deref_mut(),
                     &mut Plugins::default(),
                     now(),

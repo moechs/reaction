@@ -18,7 +18,7 @@ use super::{
 };
 use crate::{
     concepts::{Action, Duplicate, Filter, LineContext, Pattern, Patterns, Time, now},
-    daemon::plugin::Plugins,
+    daemon::{plugin::Plugins, time::Timer},
     protocol::{Order, PatternStatus},
     tests::TempDatabase,
 };
@@ -102,6 +102,7 @@ impl TestBed {
                 filter,
                 Some(semaphore.clone()),
                 controller.token(),
+                Timer::production(),
                 &mut db,
                 &mut Plugins::default(),
                 now,

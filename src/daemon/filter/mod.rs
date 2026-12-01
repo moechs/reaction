@@ -12,7 +12,7 @@ use tracing::{Level, debug, enabled, error, info};
 
 use crate::{
     concepts::{Action, Duplicate, Filter, LineContext, Match, Pattern, Time},
-    daemon::plugin::Plugins,
+    daemon::{plugin::Plugins, time::Timer},
     protocol::{Order, PatternStatus},
 };
 use treedb::Database;
@@ -30,6 +30,8 @@ pub struct FilterManager {
     exec_limit: Option<Arc<Semaphore>>,
     /// Permits to run pending actions on shutdown
     shutdown: ShutdownToken,
+    /// Injectable timer for delayed actions
+    timer: Timer,
     /// Action Plugins
     action_plugins: BTreeMap<&'static String, ActionImpl>,
     /// Inner state.
@@ -55,6 +57,7 @@ impl FilterManager {
         filter: &'static Filter,
         exec_limit: Option<Arc<Semaphore>>,
         shutdown: ShutdownToken,
+        timer: Timer,
         db: &mut Database,
         plugins: &mut Plugins,
         now: Time,
@@ -72,6 +75,7 @@ impl FilterManager {
             filter,
             exec_limit,
             shutdown,
+            timer,
             action_plugins,
             state: Arc::new(Mutex::new(State::new(filter, db, now).await?)),
         };
@@ -296,7 +300,7 @@ impl FilterManager {
                     // Wait either for end of sleep
                     // or reaction exiting
                     let exiting = tokio::select! {
-                        _ = tokio::time::sleep(dur.into()) => false,
+                        _ = this.timer.sleep(dur.into()) => false,
                         _ = this.shutdown.wait() => true,
                     };
                     // Exec action if triggered hasn't been already flushed
