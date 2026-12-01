@@ -1,5 +1,11 @@
 ## Changelog
 
+## Unreleased
+
+- Refactor the internal daemon runtime around `FilterStateOwner`, `PersistenceActor` and `ActionScheduler`.
+- Preserve the v2 user contract: configuration, CLI, client protocol, plugin lifecycle and database tree names are unchanged.
+- Add a B01–B28 differential suite that compares the current build with the v2 baseline, plus migration, rollback and failure-event tests.
+
 ## v2.8.4
 
 - Add `reaction-plugin-syslog`, an input plugin for UDP and TCP syslog streams with RFC 3164/RFC 5424 parsing, metadata selectors and safe prefix templates.

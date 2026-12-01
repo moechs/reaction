@@ -82,6 +82,14 @@ impl TempDatabase {
     pub fn into_inner(self) -> Database {
         self.db
     }
+
+    pub fn into_database_and_tempdir(self) -> (Database, TempDir) {
+        (self.db, self._tempdir)
+    }
+
+    pub fn path(&self) -> &Path {
+        self._tempdir.path()
+    }
 }
 
 impl Deref for TempDatabase {

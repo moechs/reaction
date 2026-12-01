@@ -473,9 +473,22 @@ pub(crate) fn spawn_persistence_actor(db: Database) -> Result<PersistenceHandle,
 
 #[cfg(test)]
 mod tests {
-    use std::collections::HashMap;
+    use std::{
+        collections::HashMap,
+        sync::{Arc, Mutex},
+        time::Duration,
+    };
 
     use serde_json::json;
+    use tokio::time::sleep;
+    use tracing::{
+        Event,
+        field::{Field, Visit},
+    };
+    use tracing_subscriber::{
+        Registry,
+        layer::{Context, Layer, SubscriberExt},
+    };
 
     use crate::{
         concepts::{Filter, MatchTime, Time},
@@ -485,10 +498,42 @@ mod tests {
 
     use super::*;
 
+    #[derive(Clone, Default)]
+    struct EventCollector(Arc<Mutex<Vec<String>>>);
+
+    impl EventCollector {
+        fn contains(&self, needle: &str) -> bool {
+            self.0
+                .lock()
+                .expect("event collector poisoned")
+                .iter()
+                .any(|event| event.contains(needle))
+        }
+    }
+
+    impl<S: tracing::Subscriber> Layer<S> for EventCollector {
+        fn on_event(&self, event: &Event<'_>, _ctx: Context<'_, S>) {
+            struct Visitor(String);
+            impl Visit for Visitor {
+                fn record_debug(&mut self, field: &Field, value: &dyn std::fmt::Debug) {
+                    self.0.push_str(&format!(" {}={:?}", field.name(), value));
+                }
+            }
+
+            let mut visitor = Visitor(format!("{:?}", event.metadata().level()));
+            event.record(&mut visitor);
+            self.0
+                .lock()
+                .expect("event collector poisoned")
+                .push(visitor.0);
+        }
+    }
+
     fn test_filter() -> &'static Filter {
         Box::leak(Box::new(Filter {
             stream_name: "s1".into(),
             name: "f1".into(),
+            longuest_action_duration: Duration::from_secs(3600),
             ..Default::default()
         }))
     }
@@ -513,6 +558,91 @@ mod tests {
 
         assert_eq!(triggers.get(&vec!["one".into()]).unwrap().get(&t), Some(&1));
         handle.shutdown().await;
+    }
+
+    #[tokio::test]
+    async fn interrupted_migration_resumes_without_duplicate_or_replay() {
+        let filter = test_filter();
+        let t = Time::from_nanos(987654321);
+        let m = vec!["one".into()];
+        let mt = MatchTime { m: m.clone(), t };
+        let loaded = HashMap::from([
+            (
+                filter_triggers_old_db_name(filter),
+                HashMap::from([(json!(mt.clone()), json!(2))]),
+            ),
+            (
+                filter_triggers_db_name(filter),
+                HashMap::from([(json!(m.clone()), json!({ t.as_nanos().to_string(): 1 }))]),
+            ),
+        ]);
+        let db = TempDatabase::from_loaded_db(loaded).await;
+        let path = db.path().to_owned();
+        let (db, _tempdir) = db.into_database_and_tempdir();
+        let handle = spawn_persistence_actor(db).unwrap();
+
+        handle.migrate_filter(filter).await.unwrap();
+        handle.migrate_filter(filter).await.unwrap();
+        let (_, triggers) = handle.open_filter(filter).await.unwrap();
+
+        assert_eq!(triggers.get(&m).unwrap().get(&t), Some(&2));
+        handle.rotate().await.unwrap();
+        handle.shutdown().await;
+        sleep(Duration::from_millis(20)).await;
+
+        std::fs::File::create(path.join("reaction.lock")).unwrap();
+        let mut reopened = Database::from_dir(path, None).await.unwrap();
+        let old = reopened
+            .open_tree(
+                filter_triggers_old_db_name(filter),
+                filter.longuest_action_duration,
+                |(key, value)| Ok((to_matchtime(&key)?, to_u64(&value)?)),
+            )
+            .await
+            .unwrap();
+        assert_eq!(old.get(&mt).copied(), Some(0));
+    }
+
+    #[tokio::test]
+    async fn rotate_send_failure_logs_contract_event() {
+        let collector = EventCollector::default();
+        let subscriber = Registry::default().with(collector.clone());
+        let guard = tracing::subscriber::set_default(subscriber);
+
+        let db = TempDatabase::default().await;
+        let handle = spawn_persistence_actor(db.into_inner()).unwrap();
+        handle.shutdown().await;
+        sleep(Duration::from_millis(20)).await;
+        let result = handle.rotate().await;
+        drop(guard);
+
+        assert_eq!(result, Err("Database did not answer".to_string()));
+        assert!(collector.contains("Level(Warn)"));
+        assert!(collector.contains("v3::persistence::rotate_enqueue_failed"));
+        assert!(collector.contains("filter="));
+        assert!(collector.contains("error="));
+    }
+
+    #[tokio::test]
+    async fn write_send_failure_logs_contract_event() {
+        let collector = EventCollector::default();
+        let subscriber = Registry::default().with(collector.clone());
+        let guard = tracing::subscriber::set_default(subscriber);
+
+        let filter = test_filter();
+        let db = TempDatabase::default().await;
+        let handle = spawn_persistence_actor(db.into_inner()).unwrap();
+        handle.migrate_filter(filter).await.unwrap();
+        let (_, mut triggers) = handle.open_filter(filter).await.unwrap();
+        handle.shutdown().await;
+        sleep(Duration::from_millis(20)).await;
+        triggers.insert(vec!["one".into()], BTreeMap::new()).await;
+        drop(guard);
+
+        assert!(collector.contains("Level(Warn)"));
+        assert!(collector.contains("v3::persistence::write_send_failed"));
+        assert!(collector.contains("filter="));
+        assert!(collector.contains("error="));
     }
 
     #[tokio::test]

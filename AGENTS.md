@@ -24,7 +24,7 @@ Repository features:
 - `src/protocol.rs`: client/daemon message serialization.
 - `src/concepts/`: configuration model and the stream/filter/pattern/action/plugin types.
 - `src/client/`: client-side command implementations.
-- `src/daemon/`: async runtime; `stream.rs` dispatches lines to filters, `filter/` holds match state and triggers actions, `socket.rs` serves clients, `plugin/mod.rs` manages plugin processes.
+- `src/daemon/`: async runtime. `stream.rs` dispatches lines to filters; `filter/owner.rs` is the sole owner of each filter's state; `persistence.rs` owns database handles, writes, migration and rotation; `action.rs` owns timer registration and action admission; `socket.rs` serves clients; `plugin/mod.rs` manages plugin processes; `time.rs` injects `TimeSource` and `Timer`.
 - `crates/treedb/`: append-only JSON-line persistence with `Tree`/`Database` APIs; `raw.rs` handles files and serialization, `time.rs` defines shared time types.
 
 ### Plugin API

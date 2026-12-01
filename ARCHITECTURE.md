@@ -48,10 +48,11 @@ Daemon runtime structures and logic.
 This code has async code, to handle input streams and communication with clients, using the tokio runtime.
 
 - `mod.rs`: daemon main function. Initializes all tasks, handles synchronization and quitting, etc.
-- `stream.rs`: Stream managers: start the stream `cmd` and dispatch its stdout lines to its Filter managers.
-- `filter/`: Filter managers: handle lines, persistance, store matches and trigger actions. This is the main piece of runtime logic.
-    - `mod.rs`: High-level logic
-    - `state.rs`: Inner state operations
+- `stream.rs`: Stream managers: start the stream `cmd` or a plugin stream and dispatch its lines to filter owners.
+- `filter/`: Filter runtime. `FilterManager` is a message handle; `owner.rs` owns one filter's `State`, processes line/socket/timer messages and requests action scheduling. `state.rs` contains the in-memory view and persistence operations.
+- `persistence.rs`: `PersistenceActor` owns database handles, serializes writes, performs idempotent migration and handles rotation.
+- `action.rs`: `ActionScheduler` owns timer registration, action admission and shutdown-token ownership for command and plugin actions.
+- `time.rs`: injectable `TimeSource` and `Timer` used by the daemon runtime.
 - `socket.rs`: The socket task, responsible for communication with clients.
 - `plugin/mod.rs`: Plugin startup, configuration loading and cleanup.
 
