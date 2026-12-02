@@ -12,7 +12,7 @@ use tokio::sync::oneshot;
 
 use crate::{
     concepts::{Filter, LineContext, Pattern, Time},
-    daemon::{action::ActionSchedulerHandle, persistence::PersistenceHandle},
+    daemon::{action::ActionSchedulerHandle, persistence::PersistenceHandle, time::TimeSource},
     protocol::{Order, PatternStatus},
 };
 
@@ -46,12 +46,14 @@ impl FilterManager {
         filter: &'static Filter,
         persistence: &PersistenceHandle,
         scheduler: &ActionSchedulerHandle,
+        time_source: TimeSource,
         shutdown: ShutdownToken,
         now: Time,
     ) -> Result<Self, String> {
         let state = State::new(filter, persistence, now).await?;
         let (tx, rx) = owner_channel();
-        let owner = FilterStateOwner::new(filter, state, scheduler.clone(), shutdown, rx);
+        let owner =
+            FilterStateOwner::new(filter, state, time_source, scheduler.clone(), shutdown, rx);
         tokio::spawn(async move { owner.run().await });
 
         Ok(Self { filter, tx })
@@ -129,6 +131,13 @@ impl FilterManager {
         self.request(|_, response| OwnerMessage::Snapshot { response })
             .await
             .unwrap_or_default()
+    }
+
+    #[cfg(test)]
+    pub async fn now(&self) -> Time {
+        self.request(|_, response| OwnerMessage::Now { response })
+            .await
+            .unwrap_or_else(|| Time::from_nanos(0))
     }
 }
 

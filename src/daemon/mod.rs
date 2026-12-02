@@ -180,7 +180,19 @@ async fn daemon_start(
                 }
             }
         }
-        let scheduler = spawn_action_scheduler(exec_limit, timer.clone(), action_plugins);
+        let scheduler = spawn_action_scheduler(
+            exec_limit,
+            time_source.clone(),
+            timer.clone(),
+            action_plugins,
+        );
+        let scheduler_cancel = scheduler.clone();
+        let shutdown_wait = shutdown.clone();
+        tokio::spawn(async move {
+            shutdown_wait.wait().await;
+            scheduler_cancel.cancel_on_shutdown().await;
+            scheduler_cancel.shutdown().await;
+        });
 
         // Filter managers
         let now = time_source.now();
@@ -189,9 +201,15 @@ async fn daemon_start(
         for stream in config.streams.values() {
             let mut filter_managers = HashMap::new();
             for filter in stream.filters.values() {
-                let manager =
-                    FilterManager::new(filter, &persistence, &scheduler, shutdown.clone(), now)
-                        .await?;
+                let manager = FilterManager::new(
+                    filter,
+                    &persistence,
+                    &scheduler,
+                    time_source.clone(),
+                    shutdown.clone(),
+                    now,
+                )
+                .await?;
                 filter_managers.insert(filter, manager);
             }
             state.insert(stream, filter_managers.clone());
@@ -318,4 +336,39 @@ fn handle_signals(
         shutdown.ask_shutdown();
     });
     Ok(())
+}
+
+#[cfg(test)]
+mod db_tests {
+    use std::{
+        sync::{Arc, atomic::AtomicBool},
+        time::Duration,
+    };
+
+    use reaction_plugin::shutdown::ShutdownController;
+    use tokio::{
+        sync::oneshot,
+        time::{sleep, timeout},
+    };
+
+    use super::*;
+
+    #[tokio::test]
+    async fn db_task_failure_marks_daemon_failed_and_requests_shutdown() {
+        let (tx, rx) = oneshot::channel();
+        let controller = ShutdownController::new();
+        let delegate = controller.delegate();
+        let failed = Arc::new(AtomicBool::new(false));
+
+        handle_db(delegate, failed.clone(), rx);
+        tx.send(Err("rotate execution failed".into())).unwrap();
+        sleep(Duration::from_millis(20)).await;
+
+        assert!(failed.load(Ordering::SeqCst));
+        assert!(
+            timeout(Duration::from_millis(20), controller.token().wait())
+                .await
+                .is_ok()
+        );
+    }
 }

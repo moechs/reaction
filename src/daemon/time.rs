@@ -52,6 +52,10 @@ impl Timer {
     pub async fn sleep(&self, duration: Duration) {
         (self.sleep)(duration).await
     }
+
+    pub async fn sleep_until(&self, duration: Duration) {
+        self.sleep(duration).await
+    }
 }
 
 impl Default for Timer {

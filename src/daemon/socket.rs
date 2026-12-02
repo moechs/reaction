@@ -431,7 +431,7 @@ mod tests {
             action::{ActionSchedulerHandle, spawn_action_scheduler},
             filter::FilterManager,
             persistence::spawn_persistence_actor,
-            time::Timer,
+            time::{TimeSource, Timer},
         },
         tests::TempDatabase,
     };
@@ -643,7 +643,12 @@ mod tests {
     async fn sample_state() -> SharedState {
         let db = TempDatabase::default().await;
         let persistence = spawn_persistence_actor(db.into_inner()).unwrap();
-        let scheduler = spawn_action_scheduler(None, Timer::production(), BTreeMap::new());
+        let scheduler = spawn_action_scheduler(
+            None,
+            TimeSource::production(),
+            Timer::production(),
+            BTreeMap::new(),
+        );
         let patterns = sample_patterns();
 
         let filter1: &'static Filter = Box::leak(Box::new(Filter {
@@ -687,6 +692,7 @@ mod tests {
                     filter,
                     persistence,
                     scheduler,
+                    TimeSource::production(),
                     ShutdownController::new().token(),
                     now(),
                 )

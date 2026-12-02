@@ -40,6 +40,11 @@ enum PersistenceMessage {
     },
     #[cfg(test)]
     Shutdown,
+    #[cfg(test)]
+    FailMigration {
+        filter: &'static Filter,
+        response: oneshot::Sender<()>,
+    },
 }
 
 enum WriteOp {
@@ -231,6 +236,16 @@ impl PersistenceHandle {
     pub(crate) async fn shutdown(&self) {
         let _ = self.tx.send(PersistenceMessage::Shutdown).await;
     }
+
+    #[cfg(test)]
+    pub(crate) async fn fail_migration(&self, filter: &'static Filter) {
+        let (response, rx) = oneshot::channel();
+        let _ = self
+            .tx
+            .send(PersistenceMessage::FailMigration { filter, response })
+            .await;
+        let _ = rx.await;
+    }
 }
 
 struct PersistenceActor {
@@ -238,6 +253,7 @@ struct PersistenceActor {
     rotate: DatabaseRotate,
     ordered_times: HashMap<String, OrderedTimesDbTree>,
     triggers: HashMap<String, TriggersDbTree>,
+    fail_migration: Option<String>,
     rx: mpsc::Receiver<PersistenceMessage>,
 }
 
@@ -249,6 +265,7 @@ impl PersistenceActor {
             rotate,
             ordered_times: HashMap::new(),
             triggers: HashMap::new(),
+            fail_migration: None,
             rx,
         })
     }
@@ -274,6 +291,11 @@ impl PersistenceActor {
                 PersistenceMessage::Rotate { response } => {
                     let result = self.rotate.rotate().await;
                     let _ = response.send(result);
+                }
+                #[cfg(test)]
+                PersistenceMessage::FailMigration { filter, response } => {
+                    self.fail_migration = Some(filter_label(filter));
+                    let _ = response.send(());
                 }
             }
         }
@@ -348,6 +370,11 @@ impl PersistenceActor {
 
     async fn migrate(&mut self, filter: &'static Filter) -> Result<(), String> {
         let label = filter_label(filter);
+        if self.fail_migration.as_deref() == Some(label.as_str()) {
+            let err = format!("migration of {label} failed by injection");
+            log_migration_error(&label, &err);
+            return Err(err);
+        }
         let old_name = filter_triggers_old_db_name(filter);
         let new_name = filter_triggers_db_name(filter);
 
@@ -643,6 +670,76 @@ mod tests {
         assert!(collector.contains("v3::persistence::write_send_failed"));
         assert!(collector.contains("filter="));
         assert!(collector.contains("error="));
+    }
+
+    #[tokio::test]
+    async fn migration_failure_logs_error_and_aborts_startup_path() {
+        let collector = EventCollector::default();
+        let subscriber = Registry::default().with(collector.clone());
+        let guard = tracing::subscriber::set_default(subscriber);
+
+        let filter = test_filter();
+        let db = TempDatabase::default().await;
+        let handle = spawn_persistence_actor(db.into_inner()).unwrap();
+        handle.fail_migration(filter).await;
+        let result = handle.migrate_filter(filter).await;
+        drop(guard);
+
+        assert!(result.is_err());
+        assert!(collector.contains("Level(Error)"));
+        assert!(collector.contains("v3::persistence::migration_failed"));
+        assert!(collector.contains("filter=s1.f1"));
+        assert!(collector.contains("error="));
+        handle.shutdown().await;
+    }
+
+    #[tokio::test]
+    async fn typed_tree_conversion_failure_logs_error_and_aborts_migration() {
+        let collector = EventCollector::default();
+        let subscriber = Registry::default().with(collector.clone());
+        let guard = tracing::subscriber::set_default(subscriber);
+
+        let filter = test_filter();
+        let mt = MatchTime {
+            m: vec!["one".into()],
+            t: Time::from_nanos(1),
+        };
+        let loaded = HashMap::from([(
+            filter_triggers_old_db_name(filter),
+            HashMap::from([(json!(mt), json!("not-a-number"))]),
+        )]);
+        let db = TempDatabase::from_loaded_db(loaded).await;
+        let handle = spawn_persistence_actor(db.into_inner()).unwrap();
+        let result = handle.migrate_filter(filter).await;
+        drop(guard);
+
+        assert!(result.is_err());
+        assert!(collector.contains("Level(Error)"));
+        assert!(collector.contains("v3::persistence::typed_tree_conversion_failed"));
+        assert!(collector.contains("filter=s1.f1"));
+        assert!(collector.contains("error="));
+        handle.shutdown().await;
+    }
+
+    #[tokio::test]
+    async fn rollback_to_v2_ignores_tombstones_and_does_not_replay() {
+        let filter = test_filter();
+        let mt = MatchTime {
+            m: vec!["one".into()],
+            t: Time::from_nanos(1),
+        };
+        let loaded = HashMap::from([(
+            filter_triggers_old_db_name(filter),
+            HashMap::from([(json!(mt), json!(0))]),
+        )]);
+        let db = TempDatabase::from_loaded_db(loaded).await;
+        let handle = spawn_persistence_actor(db.into_inner()).unwrap();
+
+        handle.migrate_filter(filter).await.unwrap();
+        let (_, triggers) = handle.open_filter(filter).await.unwrap();
+
+        assert!(triggers.is_empty());
+        handle.shutdown().await;
     }
 
     #[tokio::test]

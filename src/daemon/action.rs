@@ -1,14 +1,18 @@
-use std::{collections::BTreeMap, process::Stdio, sync::Arc};
+use std::{
+    collections::{BTreeMap, HashMap},
+    process::Stdio,
+    sync::Arc,
+};
 
 use reaction_plugin::{ActionImpl, shutdown::ShutdownToken};
-use tokio::sync::{Semaphore, mpsc};
+use tokio::sync::{Semaphore, mpsc, oneshot};
 use tracing::{Level, debug, enabled, error, info};
 
-use crate::concepts::{Action, Match, Time};
+use crate::concepts::{Action, Filter, Match, Time};
 
 use super::{
     filter::owner::{OwnerMessage, OwnerSender},
-    time::Timer,
+    time::{TimeSource, Timer},
 };
 
 const SCHEDULER_CHANNEL_CAPACITY: usize = 256;
@@ -33,7 +37,22 @@ enum SchedulerMessage {
         t: Time,
         shutdown: ShutdownToken,
     },
+    Flush {
+        filter: &'static Filter,
+    },
+    CancelOnShutdown,
+    Shutdown,
+    TimerFinished {
+        label: String,
+        id: u64,
+    },
+    #[cfg(test)]
+    Now {
+        response: oneshot::Sender<Time>,
+    },
 }
+
+type PendingTimer = (u64, bool, oneshot::Sender<()>);
 
 impl ActionSchedulerHandle {
     pub(crate) async fn schedule(
@@ -81,12 +100,40 @@ impl ActionSchedulerHandle {
             error!("action scheduler stopped: {err}");
         }
     }
+
+    pub(crate) async fn flush(&self, filter: &'static Filter) {
+        let _ = self.tx.send(SchedulerMessage::Flush { filter }).await;
+    }
+
+    pub(crate) async fn cancel_on_shutdown(&self) {
+        let _ = self.tx.send(SchedulerMessage::CancelOnShutdown).await;
+    }
+
+    pub(crate) async fn shutdown(&self) {
+        let _ = self.tx.send(SchedulerMessage::Shutdown).await;
+    }
+
+    #[cfg(test)]
+    pub(crate) async fn now(&self) -> Time {
+        let (response, rx) = oneshot::channel();
+        self.tx
+            .send(SchedulerMessage::Now { response })
+            .await
+            .expect("scheduler is alive");
+        rx.await.expect("scheduler answered")
+    }
 }
 
 struct ActionScheduler {
     exec_limit: Option<Arc<Semaphore>>,
+    #[allow(dead_code)] // Injected at the scheduler boundary and used by scheduler-boundary tests.
+    time_source: TimeSource,
     timer: Timer,
     action_plugins: BTreeMap<String, ActionImpl>,
+    pending: HashMap<String, Vec<PendingTimer>>,
+    tx: mpsc::Sender<SchedulerMessage>,
+    next_timer_id: u64,
+    shutting_down: bool,
     rx: mpsc::Receiver<SchedulerMessage>,
 }
 
@@ -108,12 +155,27 @@ impl ActionScheduler {
                     t,
                     shutdown,
                 } => self.execute(action, m, t, shutdown),
+                SchedulerMessage::Flush { filter } => self.flush(filter),
+                SchedulerMessage::CancelOnShutdown => self.cancel_non_onexit_timers(),
+                SchedulerMessage::Shutdown => {
+                    self.shutting_down = true;
+                    self.cancel_non_onexit_timers();
+                }
+                SchedulerMessage::TimerFinished { label, id } => {
+                    if let Some(timers) = self.pending.get_mut(&label) {
+                        timers.retain(|(timer_id, _, _)| *timer_id != id);
+                    }
+                }
+                #[cfg(test)]
+                SchedulerMessage::Now { response } => {
+                    let _ = response.send(self.time_source.now());
+                }
             }
         }
     }
 
     fn schedule(
-        &self,
+        &mut self,
         action: &'static Action,
         m: Match,
         t: Time,
@@ -126,15 +188,43 @@ impl ActionScheduler {
             self.execute(action, m, t, shutdown);
             return;
         }
+        if self.shutting_down && !action.on_exit {
+            return;
+        }
+
+        let label = action_label(action);
+        let id = self.next_timer_id;
+        self.next_timer_id += 1;
+        let (cancel_tx, cancel_rx) = oneshot::channel();
+        self.pending
+            .entry(label.clone())
+            .or_default()
+            .push((id, action.on_exit, cancel_tx));
 
         let timer = self.timer.clone();
+        let scheduler_tx = self.tx.clone();
         tokio::spawn(async move {
-            let dur = exec_time - now;
-            let exiting = tokio::select! {
-                _ = timer.sleep(dur.into()) => false,
-                _ = shutdown.wait() => true,
+            enum Outcome {
+                Fired { exiting: bool },
+                Cancelled,
+            }
+
+            let outcome = tokio::select! {
+                _ = timer.sleep_until((exec_time - now).into()) => Outcome::Fired { exiting: false },
+                _ = shutdown.wait() => Outcome::Fired { exiting: true },
+                _ = cancel_rx => Outcome::Cancelled,
             };
-            if !exiting || action.on_exit {
+
+            let _ = scheduler_tx
+                .send(SchedulerMessage::TimerFinished {
+                    label: label.clone(),
+                    id,
+                })
+                .await;
+
+            if let Outcome::Fired { exiting } = outcome
+                && (!exiting || action.on_exit)
+            {
                 let _ = owner_tx
                     .send(OwnerMessage::TimerExpired {
                         action,
@@ -151,18 +241,43 @@ impl ActionScheduler {
         let action_impl = self.action_plugins.get(&action.to_string()).cloned();
         exec_now(self.exec_limit.clone(), shutdown, action, action_impl, m, t);
     }
+
+    fn flush(&mut self, filter: &'static Filter) {
+        let label = format!("{}.{}", filter.stream_name, filter.name);
+        if let Some(timers) = self.pending.remove(&label) {
+            for (_, _, cancel) in timers {
+                drop(cancel);
+            }
+        }
+    }
+
+    fn cancel_non_onexit_timers(&mut self) {
+        for timers in self.pending.values_mut() {
+            timers.retain(|(_, on_exit, _)| *on_exit);
+        }
+    }
+}
+
+fn action_label(action: &Action) -> String {
+    format!("{}.{}", action.stream_name, action.filter_name)
 }
 
 pub(crate) fn spawn_action_scheduler(
     exec_limit: Option<Arc<Semaphore>>,
+    time_source: TimeSource,
     timer: Timer,
     action_plugins: BTreeMap<String, ActionImpl>,
 ) -> ActionSchedulerHandle {
     let (tx, rx) = mpsc::channel(SCHEDULER_CHANNEL_CAPACITY);
     let scheduler = ActionScheduler {
         exec_limit,
+        time_source,
         timer,
         action_plugins,
+        pending: HashMap::new(),
+        tx: tx.clone(),
+        next_timer_id: 0,
+        shutting_down: false,
         rx,
     };
     tokio::spawn(async move { scheduler.run().await });
@@ -261,4 +376,86 @@ fn exec_now(
             }
         }
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::Duration;
+
+    use reaction_plugin::shutdown::ShutdownController;
+    use tokio::time::timeout;
+
+    use crate::{
+        concepts::{Action, Filter, Pattern},
+        daemon::{
+            filter::owner::owner_channel,
+            time::{TimeSource, Timer},
+        },
+    };
+
+    use super::*;
+
+    fn test_filter() -> &'static Filter {
+        Box::leak(Box::new(Filter {
+            stream_name: "s1".into(),
+            name: "f1".into(),
+            ..Default::default()
+        }))
+    }
+
+    fn delayed_action() -> &'static Action {
+        let patterns = Pattern::new_map("az", "[a-z]+").unwrap();
+        Box::leak(Box::new(Action::new(
+            vec!["true"],
+            Some("1h"),
+            false,
+            "s1",
+            "f1",
+            "later",
+            &patterns,
+            0,
+        )))
+    }
+
+    #[tokio::test]
+    async fn scheduler_uses_injected_time_source() {
+        let scheduler = spawn_action_scheduler(
+            None,
+            TimeSource::with(|| Time::from_nanos(42)),
+            Timer::default(),
+            BTreeMap::new(),
+        );
+        assert_eq!(scheduler.now().await, Time::from_nanos(42));
+        scheduler.shutdown().await;
+    }
+
+    #[tokio::test]
+    async fn flush_cancels_pending_timers() {
+        let filter = test_filter();
+        let action = delayed_action();
+        let (owner_tx, mut owner_rx) = owner_channel();
+        let scheduler = spawn_action_scheduler(
+            None,
+            TimeSource::default(),
+            Timer::with(|_| Box::pin(std::future::pending())),
+            BTreeMap::new(),
+        );
+        let shutdown = ShutdownController::new();
+
+        let now = Time::from_nanos(1);
+        scheduler
+            .schedule(
+                action,
+                vec!["one".into()],
+                now,
+                now,
+                owner_tx,
+                shutdown.token(),
+            )
+            .await;
+        scheduler.flush(filter).await;
+
+        let result = timeout(Duration::from_millis(20), owner_rx.recv()).await;
+        assert!(matches!(result, Err(_) | Ok(None)));
+    }
 }

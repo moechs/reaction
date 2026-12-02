@@ -10,7 +10,7 @@ use tracing::{error, info};
 
 use crate::{
     concepts::{Action, Duplicate, Filter, LineContext, Match, Pattern, Time},
-    daemon::action::ActionSchedulerHandle,
+    daemon::{action::ActionSchedulerHandle, time::TimeSource},
     protocol::{Order, PatternStatus},
 };
 
@@ -90,6 +90,8 @@ pub enum OwnerMessage {
     Snapshot {
         response: oneshot::Sender<StateSnapshot>,
     },
+    #[cfg(test)]
+    Now { response: oneshot::Sender<Time> },
 }
 
 pub fn owner_channel() -> (OwnerSender, mpsc::Receiver<OwnerMessage>) {
@@ -103,6 +105,8 @@ pub fn owner_channel() -> (OwnerSender, mpsc::Receiver<OwnerMessage>) {
 pub struct FilterStateOwner {
     filter: &'static Filter,
     state: State,
+    #[allow(dead_code)] // Injected at the owner boundary and used by owner-boundary tests.
+    time_source: TimeSource,
     scheduler: ActionSchedulerHandle,
     shutdown: ShutdownToken,
     rx: mpsc::Receiver<OwnerMessage>,
@@ -112,6 +116,7 @@ impl FilterStateOwner {
     pub fn new(
         filter: &'static Filter,
         state: State,
+        time_source: TimeSource,
         scheduler: ActionSchedulerHandle,
         shutdown: ShutdownToken,
         rx: mpsc::Receiver<OwnerMessage>,
@@ -119,6 +124,7 @@ impl FilterStateOwner {
         Self {
             filter,
             state,
+            time_source,
             scheduler,
             shutdown,
             rx,
@@ -184,6 +190,10 @@ impl FilterStateOwner {
             #[cfg(test)]
             OwnerMessage::Snapshot { response } => {
                 let _ = response.send(self.snapshot());
+            }
+            #[cfg(test)]
+            OwnerMessage::Now { response } => {
+                let _ = response.send(self.time_source.now());
             }
         }
     }
@@ -266,6 +276,9 @@ impl FilterStateOwner {
         owner_tx: &OwnerSender,
     ) -> BTreeMap<String, PatternStatus> {
         let filter = self.filter;
+        if let Order::Flush = order {
+            self.scheduler.flush(filter).await;
+        }
         let is_match = |match_: &Match| {
             match_
                 .iter()

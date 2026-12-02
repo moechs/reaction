@@ -18,7 +18,11 @@ use super::{
 };
 use crate::{
     concepts::{Action, Duplicate, Filter, LineContext, Pattern, Patterns, Time, now},
-    daemon::{action::spawn_action_scheduler, persistence::spawn_persistence_actor, time::Timer},
+    daemon::{
+        action::spawn_action_scheduler,
+        persistence::spawn_persistence_actor,
+        time::{TimeSource, Timer},
+    },
     protocol::{Order, PatternStatus},
     tests::TempDatabase,
 };
@@ -86,8 +90,14 @@ impl TestBed {
         now: Time,
         db: Option<TempDatabase>,
     ) -> TestBed2 {
-        self.part2_with_timer(filter, now, db, Timer::production())
-            .await
+        self.part2_with_time(
+            filter,
+            now,
+            db,
+            Timer::production(),
+            TimeSource::production(),
+        )
+        .await
     }
 
     pub async fn part2_with_timer(
@@ -97,6 +107,18 @@ impl TestBed {
         db: Option<TempDatabase>,
         timer: Timer,
     ) -> TestBed2 {
+        self.part2_with_time(filter, now, db, timer, TimeSource::production())
+            .await
+    }
+
+    pub async fn part2_with_time(
+        self,
+        filter: &'static Filter,
+        now: Time,
+        db: Option<TempDatabase>,
+        timer: Timer,
+        time_source: TimeSource,
+    ) -> TestBed2 {
         let db = match db {
             Some(db) => db,
             None => TempDatabase::default().await,
@@ -104,16 +126,28 @@ impl TestBed {
         let persistence = spawn_persistence_actor(db.into_inner()).unwrap();
         let controller = ShutdownController::new();
         let semaphore = Arc::new(Semaphore::new(1));
-        let scheduler = spawn_action_scheduler(Some(semaphore.clone()), timer, BTreeMap::new());
+        let scheduler = spawn_action_scheduler(
+            Some(semaphore.clone()),
+            time_source.clone(),
+            timer,
+            BTreeMap::new(),
+        );
         let test_bed2 = TestBed2 {
             _out_path: self._out_path,
             out_file: self.out_file,
             az_patterns: self.az_patterns,
             ip_patterns: self.ip_patterns,
             now,
-            manager: FilterManager::new(filter, &persistence, &scheduler, controller.token(), now)
-                .await
-                .unwrap(),
+            manager: FilterManager::new(
+                filter,
+                &persistence,
+                &scheduler,
+                time_source,
+                controller.token(),
+                now,
+            )
+            .await
+            .unwrap(),
             semaphore,
         };
         test_bed2.manager.start(now).await;
@@ -474,6 +508,42 @@ async fn delayed_action_uses_injected_timer() {
 }
 
 #[tokio::test]
+async fn owner_uses_injected_time_source() {
+    let bed = TestBed::default();
+    let filter = Filter::new_static(
+        vec![Action::new(
+            vec!["true"],
+            None,
+            false,
+            "test",
+            "test",
+            "dummy",
+            &bed.az_patterns,
+            0,
+        )],
+        vec!["test <az>"],
+        None,
+        None,
+        "test",
+        "test",
+        Duplicate::Rerun,
+        &bed.az_patterns,
+    );
+    let now = Time::from_nanos(4242);
+    let bed = bed
+        .part2_with_time(
+            filter,
+            now,
+            None,
+            Timer::production(),
+            TimeSource::with(|| Time::from_nanos(4242)),
+        )
+        .await;
+
+    assert_eq!(bed.manager.now().await, Time::from_nanos(4242));
+}
+
+#[tokio::test]
 async fn one_db_match_one_runtime_match_one_action() {
     for dup in [Duplicate::Rerun, Duplicate::Extend, Duplicate::Ignore] {
         let bed = TestBed::default();
@@ -583,11 +653,6 @@ async fn one_outdated_db_match() {
         let bed = bed.part2(filter, now, Some(db)).await;
         bed.assert_empty_trees().await;
     }
-}
-
-#[tokio::test]
-async fn flush() {
-    // TODO multiple tests
 }
 
 #[tokio::test]

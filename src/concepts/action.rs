@@ -382,7 +382,6 @@ pub mod tests {
         action.setup("s", "f", "a", Default::default()).unwrap();
 
         let mut cmd = action.exec(&vec![]).0;
-        dbg!(&cmd);
         cmd.stdout(Stdio::piped());
         let output = cmd.output().await.unwrap();
         assert_eq!(
