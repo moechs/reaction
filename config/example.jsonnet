@@ -41,6 +41,37 @@ local iptablesDualStack(arguments) = [
 ];
 
 {
+  // Plugin examples.
+  // reaction starts every plugin declared under `plugins:`, even if no stream uses it.
+  // Uncomment only after replacing paths, listen addresses and container selectors.
+  //
+  // plugins: {
+  //   file: {
+  //     path: '/usr/bin/reaction-plugin-file',
+  //     // Required when running inside a container:
+  //     // systemd: false,
+  //   },
+  //   syslog: {
+  //     path: '/usr/bin/reaction-plugin-syslog',
+  //     // systemd: false,
+  //     options: {
+  //       listen: '127.0.0.1:5140',
+  //       protocol: 'udp',
+  //     },
+  //   },
+  //   container: {
+  //     path: '/usr/bin/reaction-plugin-container',
+  //     // systemd: false,
+  //     options: {
+  //       wait_for_runtime: false,
+  //       docker: {
+  //         host: 'unix:///var/run/docker.sock',
+  //         // Docker socket access is root-equivalent. Prefer a restricted socket proxy.
+  //       },
+  //     },
+  //   },
+  // },
+
   // patterns are substitued in regexes.
   // when a filter performs an action, it replaces the found pattern
   patterns: {
@@ -208,6 +239,39 @@ local iptablesDualStack(arguments) = [
         },
       },
     },
+
+    // Plugin stream examples. Keep filters empty until the input is working.
+    // file_app: {
+    //   type: 'file',
+    //   options: {
+    //     path: '/var/log/app.log',
+    //     start: 'end',
+    //   },
+    //   filters: {},
+    // },
+    //
+    // syslog_auth: {
+    //   type: 'syslog',
+    //   options: {
+    //     select: {
+    //       facilities: ['auth', 'authpriv'],
+    //     },
+    //   },
+    //   filters: {},
+    // },
+    //
+    // app_containers: {
+    //   type: 'docker',
+    //   options: {
+    //     match: {
+    //       names: ['web'],
+    //     },
+    //     since: 'now',
+    //     timestamp: 'receive',
+    //     prefix: '{name}[{short_id}] {source}: ',
+    //   },
+    //   filters: {},
+    // },
   },
 }
 

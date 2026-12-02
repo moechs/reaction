@@ -6,7 +6,7 @@ A common usage is to scan ssh and webserver logs, and to ban hosts that cause mu
 
 ## About this fork
 
-This repository is a fork of [reaction](https://framagit.org/ppom/reaction), maintained independently as the 3.0.0 series. Prebuilt multi-architecture images are published on Docker Hub as [`moechs/reaction`](https://hub.docker.com/r/moechs/reaction); source and issue tracking are on [GitHub](https://github.com/moechs/reaction).
+This repository is a fork of [reaction](https://framagit.org/ppom/reaction), maintained independently as the 3.x series. Prebuilt multi-architecture images are published on Docker Hub as [`moechs/reaction`](https://hub.docker.com/r/moechs/reaction); source and issue tracking are on [GitHub](https://github.com/moechs/reaction).
 
 This fork adds three input plugins:
 

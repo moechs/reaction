@@ -96,7 +96,7 @@ This section is the authoritative contributor/AI workflow for this fork. It appl
 - Release tags use `vX.Y.Z`; do not create release branches.
 - Keep the subject line at most 72 characters, imperative mood, lowercase scope and no trailing period.
 - The body explains why the change is needed, not a step-by-step narration. Reference issues with `Refs: #123`.
-- Commit messages describe only the project change. Do not include user conversation records, decision-process notes, AI transcripts, generated logs or unrelated files in commits.
+- Commit messages describe the code, architecture, behavior or configuration being changed. Do not describe preparation, follow-up wording edits, decision process, user conversation, AI transcripts, generated logs or unrelated files.
 - Rebase onto `main` before opening a pull request. Do not force-push shared branches.
 
 ### Pull requests

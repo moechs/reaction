@@ -7,6 +7,30 @@
 # Note that the more powerful JSONnet configuration language is also supported
 # and that the documentation uses JSONnet
 
+# Plugin examples.
+# reaction starts every plugin declared under `plugins:`, even if no stream uses it.
+# Uncomment only after replacing paths, listen addresses and container selectors.
+#
+# plugins:
+#   file:
+#     path: /usr/bin/reaction-plugin-file
+#     # Required when running inside a container:
+#     # systemd: false
+#   syslog:
+#     path: /usr/bin/reaction-plugin-syslog
+#     # systemd: false
+#     options:
+#       listen: '127.0.0.1:5140'
+#       protocol: udp
+#   container:
+#     path: /usr/bin/reaction-plugin-container
+#     # systemd: false
+#     options:
+#       wait_for_runtime: false
+#       docker:
+#         host: unix:///var/run/docker.sock
+#         # Docker socket access is root-equivalent. Prefer a restricted socket proxy.
+
 # definitions are just a place to put chunks of conf you want to reuse in another place
 # using YAML anchors `&name` and pointers `*name`
 # definitions are not readed by reaction
@@ -169,6 +193,31 @@ streams:
             # some commands, such as alerting commands, are "oneshot".
             # this means they'll be run only once, and won't be executed again when reaction is restarted
             oneshot: true
+
+  # Plugin stream examples. Keep filters empty until the input is working.
+  # file_app:
+  #   type: file
+  #   options:
+  #     path: /var/log/app.log
+  #     start: end
+  #   filters: {}
+  #
+  # syslog_auth:
+  #   type: syslog
+  #   options:
+  #     select:
+  #       facilities: [auth, authpriv]
+  #   filters: {}
+  #
+  # app_containers:
+  #   type: docker
+  #   options:
+  #     match:
+  #       names: [web]
+  #     since: now
+  #     timestamp: receive
+  #     prefix: '{name}[{short_id}] {source}: '
+  #   filters: {}
 
 # persistence
 # tldr; when an `after` action is set in a filter, such filter acts as a 'jail',
