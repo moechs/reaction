@@ -114,7 +114,7 @@ local iptablesDualStack(arguments) = [
 
   // streams are commands
   // they are run and their ouptut is captured
-  // *example:* `tail -f /var/log/nginx/access.log`
+  // *example:* `tail -Fn0 /var/log/nginx/access.log`
   // their output will be used by one or more filters
   streams: {
     // streams have a user-defined name

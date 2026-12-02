@@ -17,6 +17,7 @@ COPY . .
 RUN cargo build --locked --release --workspace \
       --bin reaction \
       --bin reaction-plugin-container \
+      --bin reaction-plugin-file \
       --bin reaction-plugin-httpban \
       --bin reaction-plugin-ipset \
       --bin reaction-plugin-nftables \
@@ -46,6 +47,7 @@ COPY LICENSE /usr/share/doc/reaction/LICENSE
 
 COPY --from=builder /reaction/target/release/reaction /usr/bin/reaction
 COPY --from=builder /reaction/target/release/reaction-plugin-container /usr/bin/
+COPY --from=builder /reaction/target/release/reaction-plugin-file /usr/bin/
 COPY --from=builder /reaction/target/release/reaction-plugin-httpban /usr/bin/
 COPY --from=builder /reaction/target/release/reaction-plugin-ipset /usr/bin/
 COPY --from=builder /reaction/target/release/reaction-plugin-nftables /usr/bin/

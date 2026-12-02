@@ -8,9 +8,10 @@ A common usage is to scan ssh and webserver logs, and to ban hosts that cause mu
 
 This repository is a fork of [reaction](https://framagit.org/ppom/reaction), maintained independently as the 3.0.0 series. Prebuilt multi-architecture images are published on Docker Hub as [`moechs/reaction`](https://hub.docker.com/r/moechs/reaction); source and issue tracking are on [GitHub](https://github.com/moechs/reaction).
 
-This fork adds two input plugins:
+This fork adds three input plugins:
 
 - `reaction-plugin-container`: feeds stdout/stderr from running containers into reaction streams via the Docker Engine API.
+- `reaction-plugin-file`: follows text files and glob patterns, handling rotation, truncation and start position without an external `tail` process.
 - `reaction-plugin-syslog`: receives syslog messages over UDP or TCP and feeds them into reaction streams.
 
 The daemon runtime is organized around explicit ownership boundaries: each filter's state is owned by a single task, database writes are serialized by one persistence actor, and delayed actions are admitted through a central scheduler. This removes lock-holding across asynchronous writes, makes time-dependent behavior deterministically testable with injected clocks and timers, and gives persistence failures stable diagnostic events. Configuration directories apply filename-ordered replacement for named objects, so environment-specific overrides can live in separate files; see [`docs/RUNTIME_CONTRACT.md`](docs/RUNTIME_CONTRACT.md).
@@ -67,7 +68,7 @@ stop:
 
 streams:
   ssh:
-    cmd: [ 'journalctl', '-fu', 'sshd.service' ]
+    cmd: [ 'journalctl', '-n0', '-fu', 'sshd.service' ]
     filters:
       failedlogin:
         regex:
@@ -121,7 +122,7 @@ local banFor(time) = {
   ],
   streams: {
     ssh: {
-      cmd: ['journalctl', '-fu', 'sshd.service'],
+      cmd: ['journalctl', '-n0', '-fu', 'sshd.service'],
       filters: {
         failedlogin: {
           regex: [

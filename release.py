@@ -119,6 +119,7 @@ $ sudo systemctl enable --now reaction.service
             # Binaries
             "reaction",
             "reaction-plugin-container",
+            "reaction-plugin-file",
             "reaction-plugin-httpban",
             "reaction-plugin-ipset",
             "reaction-plugin-nftables",
@@ -147,6 +148,7 @@ $ sudo systemctl enable --now reaction.service
         debs = [
             "reaction",
             "reaction-plugin-container",
+            "reaction-plugin-file",
             "reaction-plugin-httpban",
             "reaction-plugin-ipset",
             "reaction-plugin-nftables",

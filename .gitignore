@@ -12,6 +12,7 @@ reaction.db
 __pycache__/
 .direnv
 .vscode/
+.codebuddy/
 
 # macOS metadata / junk files
 .DS_Store

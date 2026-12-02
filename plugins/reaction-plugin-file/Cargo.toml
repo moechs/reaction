@@ -1,0 +1,31 @@
+[package]
+name = "reaction-plugin-file"
+description = "Text file input stream plugin for reaction"
+version = "0.1.0"
+edition = "2024"
+license = "AGPL-3.0"
+repository = "https://github.com/moechs/reaction"
+keywords = ["security", "logs", "monitoring"]
+default-run = "reaction-plugin-file"
+
+[dependencies]
+tokio = { workspace = true, features = ["fs", "io-util", "macros", "rt-multi-thread", "sync", "time"] }
+tokio-util = { workspace = true, features = ["rt"] }
+remoc.workspace = true
+reaction-plugin.path = "../reaction-plugin"
+serde.workspace = true
+serde_json.workspace = true
+glob = "0.3"
+notify = "8"
+
+[dev-dependencies]
+tempfile.workspace = true
+assert_fs.workspace = true
+
+[package.metadata.deb]
+section = "net"
+revision = ""
+assets = [
+	[ "target/release/reaction-plugin-file", "/usr/bin/reaction-plugin-file", "755" ],
+]
+depends = ["reaction"]
