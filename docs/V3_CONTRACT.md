@@ -120,7 +120,7 @@ No other observable change is accepted without amending this contract.
 - State ownership inside each filter.
 - Persistence write and rotation boundaries.
 - Action scheduling and concurrency boundaries.
-- Differential tests for B01–B28.
+- Differential tests for B01–B30.
 - In-place migration from an existing v2 database with rollback support.
 - Lint-baseline cleanup required to make the full quality gate usable.
 - Internal cleanup that does not change configuration, CLI, control or plugin contracts.
@@ -278,7 +278,7 @@ All work is tracked on `refactor/v3`. Each WP is delivered as one reviewable inc
 
 | Work package | Depends on | Produces |
 |---|---|---|
-| WP0 | none | lint baseline, CI gate, differential harness, B01–B28 fixtures |
+| WP0 | none | lint baseline, CI gate, differential harness, B01–B30 fixtures |
 | WP1 | WP0 | FilterStateOwner, TimeSource and Timer injection |
 | WP2 | WP0 | PersistenceActor, idempotent migration and failure policy |
 | WP3 | WP1, WP2 | ActionScheduler and preserved concurrency boundary |
@@ -291,7 +291,7 @@ Tasks:
 - Fix the existing clippy baseline errors in per-crate lint-only commits; do not alter behavior.
 - Add `.github/workflows/v3-ci.yml` to run fmt, clippy, test and build on pull requests.
 - Use `origin/main` at `b68ade8` as the behavior baseline.
-- Create `tests/differential/fixtures/` with golden fixtures for B01–B28.
+- Create `tests/differential/fixtures/` with golden fixtures for B01–B30.
 - Add `tests/differential/run.sh` to build the baseline binary from `origin/main` into `target/diff/v2-reaction` and compare it with `target/release/reaction`.
 - Add v2 database fixtures containing match counts, pending triggers and delayed actions.
 - Add a negative test that changes one expected result and asserts the harness fails.
@@ -329,7 +329,7 @@ Tasks:
 - Make rotation crash-safe with a temporary file and atomic rename.
 - Verify record counts, pending triggers and delayed actions before cleanup.
 - Add migration, interruption and rollback tests against real v2 database fixtures.
-- Add failure-injection fixtures that assert event name, level, fields, `rotate` result and daemon exit code.
+- Add failure-injection tests that assert event name, level, fields, `rotate` result and daemon exit code.
 - Add tombstone tests proving consumed triggers are not replayed after v3 restart or rollback to v2.
 
 Acceptance:
@@ -361,7 +361,7 @@ Acceptance:
 
 Tasks:
 
-- Run all B01–B28 fixtures against v2 and v3 builds.
+- Run all B01–B30 fixtures against v2 and v3 builds.
 - Run migration and rollback tests against real v2 database fixtures.
 - Run the full workspace test suite.
 - Update root documentation for the completed refactor:
@@ -374,7 +374,7 @@ Tasks:
 
 Acceptance:
 
-- All B01–B28 pass.
+- All B01–B30 pass.
 - All migration and rollback tests pass.
 - Full workspace suite passes.
 - Existing example configurations are unchanged.
@@ -389,7 +389,7 @@ Acceptance:
 - Scheduler tests use the injected fake `TimeSource` and `Timer`.
 - Persistence tests use real v2 database fixtures.
 - Rotation and migration tests include interruption points and compare old/new record sets.
-- Failure-injection fixtures assert:
+- Failure-injection tests assert:
   - `v3::persistence::write_send_failed` at WARN with `target`, `filter` and `error` fields;
   - `v3::persistence::rotate_enqueue_failed` at WARN and the v2 `rotate` error result;
   - `v3::persistence::migration_failed` at ERROR with startup abort;

@@ -1,4 +1,4 @@
-# Golden differential fixtures for docs/V3_CONTRACT.md B01-B28.
+# Golden differential fixtures for docs/V3_CONTRACT.md B01-B30.
 # Each case is rendered into an isolated workdir by render_case.py.
 
 [[cases]]
@@ -1079,4 +1079,86 @@ streams:
   "patterns": { "num": { "regex": "[a-z]+" } }
 }
 ''' },
+]
+[[cases]]
+id = "B29"
+name = "v3 does not replay a consumed trigger after restart"
+mode = "client"
+runs = 2
+config = "config.json"
+expected = ["actions.txt"]
+client_stops_daemon = true
+client = '''
+if [ "$RUN_NUMBER" = "1" ]; then
+  "$REACTION" flush -s "$SOCKET" -f json ip=7.7.7.7 > flush.json
+else
+  sleep 0.2
+fi
+kill -TERM "$DAEMON_PID" 2>/dev/null || true
+'''
+db_files = [
+  { path = "reaction.db", content = '''{"t":0,"k":1,"v":"filter_ordered_times_s1.f1","e":0}
+{"t":0,"k":2,"v":"filter_triggers2_s1.f1","e":0}
+{"t":1,"k":"@PAST_NANOS@","v":["7.7.7.7"],"e":@FUTURE_MILLIS@}
+{"t":2,"k":["7.7.7.7"],"v":{"@TRIGGER_NANOS@":1},"e":@FUTURE_MILLIS@}
+''' },
+]
+files = [
+  { path = "config.json", content = '''{
+  "state_directory": ".",
+  "runtime_directory": ".",
+  "patterns": { "ip": { "type": "ip" } },
+  "streams": {
+    "s1": {
+      "cmd": ["sh", "-c", "sleep 30"],
+      "filters": {
+        "f1": {
+          "regex": ["^<ip>$"],
+          "actions": {
+            "a": { "cmd": ["sh", "-c", "echo <ip> >> actions.txt"], "after": "1h" }
+          }
+        }
+      }
+    }
+  }
+}
+''' },
+  { path = "actions.txt", content = "" },
+]
+
+[[cases]]
+id = "B30"
+name = "v2 rollback ignores migration tombstones"
+mode = "client"
+config = "config.json"
+expected = ["actions.txt"]
+client = '''
+"$REACTION" flush -s "$SOCKET" -f json ip=7.7.7.7 > flush.json
+'''
+db_files = [
+  { path = "reaction.db", content = '''{"t":0,"k":1,"v":"filter_triggers_s1.f1","e":0}
+{"t":1,"k":{"m":["7.7.7.7"],"t":"@TRIGGER_NANOS@"},"v":0,"e":@FUTURE_MILLIS@}
+''' },
+]
+files = [
+  { path = "config.json", content = '''{
+  "state_directory": ".",
+  "runtime_directory": ".",
+  "patterns": { "ip": { "type": "ip" } },
+  "streams": {
+    "s1": {
+      "cmd": ["sh", "-c", "sleep 30"],
+      "filters": {
+        "f1": {
+          "regex": ["^<ip>$"],
+          "actions": {
+            "a": { "cmd": ["sh", "-c", "echo <ip> >> actions.txt"], "after": "1h" }
+          }
+        }
+      }
+    }
+  }
+}
+''' },
+  { path = "actions.txt", content = "" },
 ]

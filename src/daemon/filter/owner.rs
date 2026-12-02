@@ -91,7 +91,10 @@ pub enum OwnerMessage {
         response: oneshot::Sender<StateSnapshot>,
     },
     #[cfg(test)]
-    Now { response: oneshot::Sender<Time> },
+    Now {
+        response: oneshot::Sender<Time>,
+    },
+    Shutdown,
 }
 
 pub fn owner_channel() -> (OwnerSender, mpsc::Receiver<OwnerMessage>) {
@@ -109,6 +112,8 @@ pub struct FilterStateOwner {
     time_source: TimeSource,
     scheduler: ActionSchedulerHandle,
     shutdown: ShutdownToken,
+    #[allow(dead_code)] // Shutdown marks the owner as draining; timer senders close the channel.
+    draining: bool,
     rx: mpsc::Receiver<OwnerMessage>,
 }
 
@@ -127,6 +132,7 @@ impl FilterStateOwner {
             time_source,
             scheduler,
             shutdown,
+            draining: false,
             rx,
         }
     }
@@ -195,6 +201,7 @@ impl FilterStateOwner {
             OwnerMessage::Now { response } => {
                 let _ = response.send(self.time_source.now());
             }
+            OwnerMessage::Shutdown => self.draining = true,
         }
     }
 

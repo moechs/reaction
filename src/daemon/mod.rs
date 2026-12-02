@@ -193,6 +193,12 @@ async fn daemon_start(
             scheduler_cancel.cancel_on_shutdown().await;
             scheduler_cancel.shutdown().await;
         });
+        let persistence_shutdown = persistence.clone();
+        let shutdown_wait = shutdown.clone();
+        tokio::spawn(async move {
+            shutdown_wait.wait().await;
+            persistence_shutdown.shutdown().await;
+        });
 
         // Filter managers
         let now = time_source.now();
@@ -227,6 +233,18 @@ async fn daemon_start(
         }
         (state, stream_managers)
     };
+
+    let filter_handles: Vec<_> = state
+        .values()
+        .flat_map(|filters| filters.values().cloned())
+        .collect();
+    let shutdown_wait = shutdown.clone();
+    tokio::spawn(async move {
+        shutdown_wait.wait().await;
+        for filter in filter_handles {
+            filter.shutdown().await;
+        }
+    });
 
     // Handle if DB fails
     handle_db(shutdown_delegate, db_failed, db_error_rx);

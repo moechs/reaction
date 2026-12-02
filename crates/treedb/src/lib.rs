@@ -30,7 +30,7 @@ use tokio_util::{sync::CancellationToken, task::task_tracker::TaskTrackerToken};
 
 use raw::{ReadDB, WriteDB};
 use time::{Time, now};
-use tracing::info;
+use tracing::{info, warn};
 
 pub mod helpers;
 mod raw;
@@ -461,8 +461,15 @@ impl<K: KeyType, V: ValueType> Tree<K, V> {
             expiry: now + self.entry_timeout,
         };
         let tx = self.tx.clone();
-        // FIXME what if send fails?
-        let _ = tx.send(Order::Log(e)).await;
+        if let Err(err) = tx.send(Order::Log(e)).await {
+            warn!(
+                target: "v3::persistence",
+                event = "v3::persistence::write_send_failed",
+                filter = %self.id,
+                error = %err,
+                "dropping treedb write"
+            );
+        }
     }
 
     /// Asynchronously persisted version of [`BTreeMap::insert`]
@@ -553,14 +560,23 @@ mod tests {
 
     use std::{
         collections::{BTreeMap, BTreeSet, HashMap},
+        sync::{Arc, Mutex},
         time::Duration,
     };
 
     use serde_json::Value;
     use tempfile::{NamedTempFile, TempDir};
-    use tokio::fs::File;
+    use tokio::{fs::File, sync::mpsc};
+    use tracing::{
+        Event,
+        field::{Field, Visit},
+    };
+    use tracing_subscriber::{
+        Registry,
+        layer::{Context, Layer, SubscriberExt},
+    };
 
-    use super::{DB_NAME, Database, Entry, Time, helpers::*, now, raw::WriteDB, rotate_db};
+    use super::{DB_NAME, Database, Entry, Time, Tree, helpers::*, now, raw::WriteDB, rotate_db};
 
     #[tokio::test]
     async fn test_rotate_db() {
@@ -784,5 +800,60 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(unknown_tree.tree, BTreeMap::default());
+    }
+
+    #[derive(Clone, Default)]
+    struct EventCollector(Arc<Mutex<Vec<String>>>);
+
+    impl EventCollector {
+        fn contains(&self, needle: &str) -> bool {
+            self.0
+                .lock()
+                .expect("event collector poisoned")
+                .iter()
+                .any(|event| event.contains(needle))
+        }
+    }
+
+    impl<S: tracing::Subscriber> Layer<S> for EventCollector {
+        fn on_event(&self, event: &Event<'_>, _ctx: Context<'_, S>) {
+            struct Visitor(String);
+            impl Visit for Visitor {
+                fn record_debug(&mut self, field: &Field, value: &dyn std::fmt::Debug) {
+                    self.0.push_str(&format!(" {}={:?}", field.name(), value));
+                }
+            }
+
+            let mut visitor = Visitor(format!("{:?}", event.metadata().level()));
+            event.record(&mut visitor);
+            self.0
+                .lock()
+                .expect("event collector poisoned")
+                .push(visitor.0);
+        }
+    }
+
+    #[tokio::test]
+    async fn write_channel_failure_logs_warn_and_drops_write() {
+        let collector = EventCollector::default();
+        let guard = tracing::subscriber::set_default(Registry::default().with(collector.clone()));
+
+        let (tx, rx) = mpsc::channel(1);
+        drop(rx);
+        let mut tree: Tree<String, String> = Tree {
+            id: "test-tree".into(),
+            entry_timeout: Duration::from_secs(1),
+            tree: BTreeMap::new(),
+            tx,
+        };
+
+        tree.insert("key".into(), "value".into()).await;
+        drop(guard);
+
+        assert_eq!(tree.tree.get("key"), Some(&"value".to_string()));
+        assert!(collector.contains("Level(Warn)"));
+        assert!(collector.contains("v3::persistence::write_send_failed"));
+        assert!(collector.contains("filter=test-tree"));
+        assert!(collector.contains("error="));
     }
 }

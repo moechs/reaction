@@ -116,6 +116,10 @@ impl FilterManager {
         .unwrap_or_default()
     }
 
+    pub async fn shutdown(&self) {
+        let _ = self.tx.send(OwnerMessage::Shutdown).await;
+    }
+
     pub async fn start(&self, time: Time) {
         let _ = self
             .request(|owner_tx, response| OwnerMessage::Start {

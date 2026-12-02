@@ -38,7 +38,6 @@ enum PersistenceMessage {
     Rotate {
         response: oneshot::Sender<Result<(), String>>,
     },
-    #[cfg(test)]
     Shutdown,
     #[cfg(test)]
     FailMigration {
@@ -232,7 +231,6 @@ impl PersistenceHandle {
             .map_err(|_| "Database did not answer".to_string())?
     }
 
-    #[cfg(test)]
     pub(crate) async fn shutdown(&self) {
         let _ = self.tx.send(PersistenceMessage::Shutdown).await;
     }
@@ -254,6 +252,7 @@ struct PersistenceActor {
     ordered_times: HashMap<String, OrderedTimesDbTree>,
     triggers: HashMap<String, TriggersDbTree>,
     fail_migration: Option<String>,
+    shutting_down: bool,
     rx: mpsc::Receiver<PersistenceMessage>,
 }
 
@@ -266,6 +265,7 @@ impl PersistenceActor {
             ordered_times: HashMap::new(),
             triggers: HashMap::new(),
             fail_migration: None,
+            shutting_down: false,
             rx,
         })
     }
@@ -273,8 +273,7 @@ impl PersistenceActor {
     async fn run(mut self) {
         while let Some(message) = self.rx.recv().await {
             match message {
-                #[cfg(test)]
-                PersistenceMessage::Shutdown => break,
+                PersistenceMessage::Shutdown => self.shutting_down = true,
                 PersistenceMessage::OpenFilter {
                     filter,
                     tx,
@@ -297,6 +296,10 @@ impl PersistenceActor {
                     self.fail_migration = Some(filter_label(filter));
                     let _ = response.send(());
                 }
+            }
+
+            if self.shutting_down && self.rx.is_empty() {
+                break;
             }
         }
     }
@@ -747,6 +750,7 @@ mod tests {
         let db = TempDatabase::default().await;
         let handle = spawn_persistence_actor(db.into_inner()).unwrap();
         handle.shutdown().await;
+        sleep(Duration::from_millis(50)).await;
         assert_eq!(
             handle.rotate().await,
             Err("Database did not answer".to_string())
