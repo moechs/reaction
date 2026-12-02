@@ -1,6 +1,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use serde_json::Value;
+use tracing::warn;
 use treedb::helpers::*;
 
 use crate::{
@@ -73,9 +74,50 @@ impl State {
             ordered_times,
             triggers,
         };
+        this.drop_incompatible_matches().await;
         this.clear_past_matches(now).await;
         this.load_matches_from_ordered_times().await;
         Ok(this)
+    }
+
+    async fn drop_incompatible_matches(&mut self) {
+        let current_patterns = self.filter.patterns.len();
+
+        let times = self
+            .ordered_times
+            .iter()
+            .filter(|(_, m)| m.len() != current_patterns)
+            .map(|(t, _)| *t)
+            .collect::<Vec<_>>();
+        for t in times {
+            warn!(
+                target: "v3::persistence",
+                event = "v3::persistence::incompatible_persisted_match",
+                filter = %self.filter,
+                stored_patterns = self.ordered_times.get(&t).map(Match::len).unwrap_or(0),
+                current_patterns,
+                "dropping incompatible persisted ordered time"
+            );
+            self.ordered_times.remove(&t).await;
+        }
+
+        let matches = self
+            .triggers
+            .keys()
+            .filter(|m| m.len() != current_patterns)
+            .cloned()
+            .collect::<Vec<_>>();
+        for m in matches {
+            warn!(
+                target: "v3::persistence",
+                event = "v3::persistence::incompatible_persisted_match",
+                filter = %self.filter,
+                stored_patterns = m.len(),
+                current_patterns,
+                "dropping incompatible persisted trigger"
+            );
+            self.triggers.remove(&m).await;
+        }
     }
 
     pub async fn add_match(&mut self, m: Match, t: Time) {
@@ -625,5 +667,74 @@ mod tests {
             )))
             .is_err()
         );
+    }
+
+    #[tokio::test]
+    async fn state_new_drops_matches_with_a_different_pattern_count() {
+        let mut patterns = Pattern::new_map("az", "[a-z]+").unwrap();
+        patterns.extend(Pattern::new_map("num", "[0-9]+").unwrap());
+        let filter = Filter::new_static(
+            vec![Action::new(
+                vec!["true"],
+                Some("1h"),
+                false,
+                "s1",
+                "f1",
+                "a1",
+                &patterns,
+                0,
+            )],
+            vec!["test <az> <num>"],
+            None,
+            None,
+            "s1",
+            "f1",
+            Duplicate::default(),
+            &patterns,
+        );
+
+        let now = Time::from_secs(1234567);
+        let future = now + Time::from_mins(1);
+        let compatible: Vec<String> = vec!["one".into(), "1".into()];
+        let incompatible: Vec<String> = vec!["one".into()];
+        let db = TempDatabase::from_loaded_db(HashMap::from([
+            (
+                "filter_ordered_times_s1.f1".into(),
+                HashMap::from([
+                    (
+                        future.as_nanos().to_string().into(),
+                        incompatible.clone().into(),
+                    ),
+                    (
+                        (future + Time::from_secs(1)).as_nanos().to_string().into(),
+                        compatible.clone().into(),
+                    ),
+                ]),
+            ),
+            (
+                "filter_triggers2_s1.f1".into(),
+                HashMap::from([
+                    (
+                        incompatible.into(),
+                        json!({ future.as_nanos().to_string(): 1 }),
+                    ),
+                    (
+                        compatible.clone().into(),
+                        json!({ (future + Time::from_secs(1)).as_nanos().to_string(): 1 }),
+                    ),
+                ]),
+            ),
+        ]))
+        .await;
+
+        let persistence = spawn_persistence_actor(db.into_inner()).unwrap();
+        let state = State::new(filter, &persistence, now).await.unwrap();
+
+        assert_eq!(state.ordered_times.len(), 1);
+        assert!(state.ordered_times.values().all(|m| m == &compatible));
+        assert_eq!(state.triggers.len(), 1);
+        assert!(state.triggers.contains_key(&compatible));
+        assert_eq!(state.matches.len(), 1);
+        assert!(state.matches.contains_key(&compatible));
     }
 }

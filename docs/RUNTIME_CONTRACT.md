@@ -14,6 +14,7 @@ The internal runtime refactor did not introduce a new product generation. Existi
 - CLI commands, JSON output, exit codes and the Unix-socket protocol keep their existing shapes.
 - Existing plugins and their configuration keep working without protocol changes.
 - A v2 database is read and migrated in place; unexpired pending triggers and their remaining action counts survive.
+- Persisted matches whose value count differs from the current filter's pattern count are dropped with a WARN; matches with the same value count but changed pattern semantics are still interpreted with the current definition.
 - `flush`, `onexit`, `oneshot`, `duplicate`, `retry`, ignore rules and startup restoration keep their existing semantics.
 - `rotate` acknowledges enqueue rather than completion.
 
@@ -59,6 +60,8 @@ Diagnostics use tracing with stable event fields:
 | `v3::persistence::rotate_enqueue_failed` | WARN | `filter`, `error` | Return the legacy enqueue error. |
 | `v3::persistence::typed_tree_conversion_failed` | ERROR | `filter`, `error` | Abort startup on unusable persisted data. |
 | `v3::persistence::migration_failed` | ERROR | `filter`, `error` | Abort startup on failed migration. |
+| `v3::persistence::incompatible_persisted_match` | WARN | `filter`, `stored_patterns`, `current_patterns` | Drop the incompatible persisted match or trigger. |
+| `v3::action::match_pattern_mismatch` | ERROR | `filter`, `action`, `match_values`, `pattern_count` | Skip the action instead of substituting values by position. |
 
 Database task failures keep the v2 shutdown path and daemon exit code. Commands that enqueue writes or rotations preserve their v2 success and failure results.
 

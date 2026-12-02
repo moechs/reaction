@@ -296,6 +296,19 @@ fn exec_now(
         // Move ShutdownToken in task
         let _shutdown = shutdown;
 
+        if m.len() != action.patterns.len() {
+            error!(
+                target: "v3::action",
+                event = "v3::action::match_pattern_mismatch",
+                filter = %action.filter_name,
+                action = %action.name,
+                match_values = m.len(),
+                pattern_count = action.patterns.len(),
+                "skipping action with incompatible persisted match"
+            );
+            return;
+        }
+
         match action_impl {
             Some(action_impl) => {
                 info!(
@@ -383,7 +396,7 @@ mod tests {
     use std::time::Duration;
 
     use reaction_plugin::shutdown::ShutdownController;
-    use tokio::time::timeout;
+    use tokio::time::{sleep, timeout};
 
     use crate::{
         concepts::{Action, Filter, Pattern},
@@ -457,5 +470,34 @@ mod tests {
 
         let result = timeout(Duration::from_millis(20), owner_rx.recv()).await;
         assert!(matches!(result, Err(_) | Ok(None)));
+    }
+
+    #[tokio::test]
+    async fn exec_now_skips_match_with_wrong_pattern_count() {
+        let dir = tempfile::TempDir::new().unwrap();
+        let out = dir.path().join("out.txt");
+        let patterns = Pattern::new_map("az", "[a-z]+").unwrap();
+        let action: &'static Action = Box::leak(Box::new(Action::new(
+            vec!["sh", "-c", &format!("echo ran >> {}", out.display())],
+            None,
+            false,
+            "s1",
+            "f1",
+            "a1",
+            &patterns,
+            0,
+        )));
+
+        exec_now(
+            None,
+            ShutdownController::new().token(),
+            action,
+            None,
+            vec!["one".into(), "two".into()],
+            Time::from_nanos(1),
+        );
+        sleep(Duration::from_millis(50)).await;
+
+        assert!(!out.exists());
     }
 }
