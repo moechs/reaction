@@ -84,22 +84,42 @@ This section is the authoritative contributor/AI workflow for this fork. It appl
 
 - Branch from `main`; keep one logical change per commit.
 - Branch names: `feat/`, `fix/`, `docs/`, `test/`, `refactor/` or `chore/` followed by a short description. Release versions are recorded with tags, not release branches.
-- Use Conventional Commits:
-
-  ```text
-  feat(plugin): add UDP listener
-  fix: strip ANSI escape codes
-  docs: clarify AI reading order
-  test(plugin): cover framing
-  refactor(core): simplify filter setup
-  chore: bump dependencies
-  ```
-
 - Release tags use `vX.Y.Z`; do not create release branches.
-- Keep the subject line at most 72 characters, imperative mood, lowercase scope and no trailing period.
-- The body explains why the change is needed, not a step-by-step narration. Reference issues with `Refs: #123`.
-- Commit messages describe the code, architecture, behavior or configuration being changed. Do not describe preparation, follow-up wording edits, decision process, user conversation, AI transcripts, generated logs or unrelated files.
 - Rebase onto `main` before opening a pull request. Do not force-push shared branches.
+
+#### Commit messages
+
+- Use Conventional Commits in `<type>(<scope>): <subject>` format. `type` is required; `scope` is optional.
+- The subject line contains `<type>`, optional `(<scope>)`, and `<subject>`, and is at most 72 characters total.
+- Write the subject in English and imperative mood with a base-form verb. Keep `type` and `scope` lowercase and do not end the subject with a period. Describe the actual change concisely; avoid vague or low-information subjects.
+- Use a short, meaningful lowercase `scope` that follows existing project naming and identifies the affected component. Omit it when no scope adds meaning.
+
+Commit types:
+
+- `feat`: Introduce new functionality or capabilities.
+- `fix`: Correct a bug or unintended behavior.
+- `refactor`: Restructure code without intentionally changing external behavior.
+- `perf`: Improve performance.
+- `docs`: Add or modify documentation.
+- `test`: Add or modify tests.
+- `build`: Change build configuration or build tooling.
+- `ci`: Change CI/CD configuration or pipelines.
+- `chore`: Perform maintenance that does not fit other categories.
+- `style`: Make non-functional formatting or style changes.
+- `revert`: Revert a previous commit.
+
+Choose the type that best matches the primary purpose of the change. Do not force a type or combine multiple primary types in one message.
+
+- The body is optional. When present, it explains the technical reason, actual behavior change or user-visible impact, focusing on what changed and why. Keep it concise, objective and accurate. Lists are acceptable for multiple related details of the same logical change; wrap lines at about 72 characters where practical.
+- Before generating a commit message, AI assistants must inspect `git status --short` and `git diff --cached`.
+- Verify that all staged changes belong to the intended commit. Do not include unrelated staged changes.
+- Base the message exclusively on the changes included in the commit, not unstaged or untracked files, and not on task descriptions, user conversations, issues, PR text or earlier commits.
+- Describe only code, architecture, behavior, configuration, tests or documentation actually delivered by the commit. Do not present planned work as implemented, invent compatibility or performance claims, or attribute pre-existing behavior to the commit.
+- Do not claim tests passed unless they were actually executed and their results were verified. Do not invent verification completion or coverage improvements.
+- Do not include release status, release or administrative preparation, version planning, tag decisions, changelog placement rationale, review, approval or communication processes, follow-up wording edits, administrative decisions, user conversations, AI transcripts, prompt history, generated logs, temporary or unrelated files, earlier commit context, unrelated historical explanations, future implementation plans or unrelated work. These exclusions apply even when such content appears in a conversation, issue or PR.
+- Use version numbers only to identify delivered behavior or real dependency, API, protocol or compatibility requirements. Do not use them to explain release decisions or changelog placement, and do not invent constraints.
+- Footer rules: use `Refs: #123` for a related issue. Use `Closes: #123` or `Fixes: #123` only when the commit actually resolves that issue. Add no unrelated metadata or administrative notes.
+- Use `BREAKING CHANGE:` in the footer only when the commit introduces an incompatible change. Describe the affected contract and migration requirements when applicable.
 
 ### Pull requests
 
