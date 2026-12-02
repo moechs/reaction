@@ -41,7 +41,7 @@ plugins:
 
       # By default, a compatible existing table is adopted without rewriting its
       # rules; file-backed sets are synchronized from the current list files.
-      # force_overwrite: true  # Optional: explicitly destroy and recreate the table
+      # force_overwrite: true  # Optional: explicitly delete and recreate the table
 
       # Delete the managed table, including an adopted table, when the plugin closes.
       cleanup_on_close: true
