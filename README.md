@@ -13,13 +13,13 @@ Two input plugins are added on top of the upstream code:
 - `reaction-plugin-container`: feeds stdout/stderr from running containers into reaction streams via the Docker Engine API.
 - `reaction-plugin-syslog`: receives syslog messages over UDP or TCP and feeds them into reaction streams.
 
-Together with reaction core, they are used to monitor application logs and trigger firewall bans on repeated malicious requests. This fork also carries an internal v3 refactor of the daemon runtime: filter state, database writes and action scheduling now run in dedicated owner tasks. The refactor preserves the v2 configuration, CLI, client protocol and database contract; it introduces no new configuration schema.
+Together with reaction core, they are used to monitor application logs and trigger firewall bans on repeated malicious requests. The daemon runtime keeps filter state, database writes and action scheduling in dedicated owner tasks while preserving the existing configuration, CLI, client protocol and database contract; no new configuration schema is introduced.
 
 🚧 This program hasn't received external security audit yet. However, it already works well on many servers 🚧
 
 ## For AI agents and contributors
 
-Before starting any work in this repository, read [`AGENTS.md`](AGENTS.md). It is the authoritative source for repository-specific contracts and the contributor/AI specification: architecture boundaries, development checks, tests, documentation rules and Git commit conventions. V3 refactor work is governed by [`docs/V3_CONTRACT.md`](docs/V3_CONTRACT.md), with progress tracked in [`docs/V3_STATUS.md`](docs/V3_STATUS.md). [`ARCHITECTURE.md`](ARCHITECTURE.md) is a codebase tour and does not override `AGENTS.md`.
+Before starting any work in this repository, read [`AGENTS.md`](AGENTS.md). It is the authoritative source for repository-specific contracts and the contributor/AI specification: architecture boundaries, development checks, tests, documentation rules and Git commit conventions. Stable runtime contracts are documented in [`docs/RUNTIME_CONTRACT.md`](docs/RUNTIME_CONTRACT.md); [`ARCHITECTURE.md`](ARCHITECTURE.md) is a codebase tour and does not override `AGENTS.md`.
 
 ## Rationale
 

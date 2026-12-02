@@ -2,10 +2,10 @@
 set -euo pipefail
 
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
-V3="$ROOT/target/diff/v3-reaction"
+REACTION="$ROOT/target/release/reaction"
 
-if [[ ! -x "$V3" ]]; then
-  echo "differential binaries are missing; run tests/differential/run.sh first" >&2
+if [[ ! -x "$REACTION" ]]; then
+  echo "release binary is missing; run cargo build --locked --release --workspace first" >&2
   exit 2
 fi
 
@@ -57,7 +57,7 @@ with open("reaction.db", "w") as handle:
 PY
 
 set +e
-"$V3" start -c config.json -s ./reaction.sock >combined.txt 2>&1
+"$REACTION" start -c config.json -s ./reaction.sock >combined.txt 2>&1
 code=$?
 set -e
 

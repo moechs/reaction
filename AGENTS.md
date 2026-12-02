@@ -59,13 +59,13 @@ This section is the authoritative contributor/AI workflow for this fork. It appl
 
 ### Before starting work
 
-- Read this file, `ARCHITECTURE.md`, and any repository contract that applies to the work. The V3 refactor is governed by `docs/V3_CONTRACT.md`; its progress is tracked in `docs/V3_STATUS.md`.
-- Document precedence: `AGENTS.md` > repository contracts such as `docs/V3_CONTRACT.md` > `ARCHITECTURE.md` > upstream documentation.
+- Read this file, `ARCHITECTURE.md` and `docs/RUNTIME_CONTRACT.md` before changing runtime behavior.
+- Document precedence: `AGENTS.md` > `docs/RUNTIME_CONTRACT.md` > `ARCHITECTURE.md` > upstream documentation.
 
 ### Documentation rules
 
 - Documentation and code comments describe current behavior and contracts, not development history or decision process.
-- Stable contracts describe long-term behavior. AI handoff progress records belong only in designated status files such as `docs/V3_STATUS.md`; they must not include user conversation.
+- Stable contracts describe long-term behavior. Development-status records do not belong in repository documentation.
 - Keep documentation concise and high-signal: record only information needed to understand or change the project. Do not record user dialogue, decision history from discussion or unrelated details.
 - Repository-specific user-facing behavior changes update `README.md` and `CHANGELOG.md`; inherited configuration/CLI reference remains upstream.
 - Plugin-specific behavior and options live in `plugins/reaction-plugin-*/README.md`; consult them only when working on that plugin.
@@ -81,7 +81,7 @@ This section is the authoritative contributor/AI workflow for this fork. It appl
 ### Git workflow
 
 - Branch from `main`; keep one logical change per commit.
-- Commit at each work package boundary. Once a WP's acceptance checks pass, create its commit before starting the next WP; AI agents must not leave multiple WPs uncommitted in the working tree unless explicitly asked.
+- Commit at each logical phase boundary. Once a phase's acceptance checks pass, create its commit before starting the next phase; AI agents must not leave multiple phases uncommitted in the working tree unless explicitly asked.
 - Branch names: `feat/`, `fix/`, `docs/`, `test/`, `refactor/` or `chore/` followed by a short description. Release versions are recorded with tags, not release branches.
 - Use Conventional Commits:
 
@@ -122,4 +122,4 @@ docker build --check -f Dockerfile.release .
 docker build -f Dockerfile.release -t reaction .
 ```
 
-The full test suite requires `libipset-dev` and `libnftables-dev`. The Rust toolchain is pinned in `rust-toolchain.toml`. V3 work uses the additional gates in `docs/V3_CONTRACT.md` §7; they become mandatory after the WP0 lint-baseline cleanup.
+The full test suite requires `libipset-dev` and `libnftables-dev`. The Rust toolchain is pinned in `rust-toolchain.toml`. CI gates are defined in `.github/workflows/ci.yml`; runtime contracts are in `docs/RUNTIME_CONTRACT.md`.
