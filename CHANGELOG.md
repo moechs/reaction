@@ -8,6 +8,7 @@
 - Cancel pending scheduled actions on `flush` and shutdown while preserving `onexit` semantics.
 - Add migration, tombstone and failure-policy regression tests, including a startup-abort check against a corrupted v2 database.
 - Drop persisted matches whose value count no longer matches the filter's pattern set and skip actions whose runtime match is incompatible.
+- Add treedb stress tests for JSONL append order and concurrent write durability.
 
 ## v2.8.4
 

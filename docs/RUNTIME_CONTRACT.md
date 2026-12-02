@@ -38,7 +38,7 @@ Each filter has one `FilterStateOwner` task. It is the sole owner of that filter
 
 `PersistenceActor` owns all database handles, write ordering, migration and rotation. Its command channel has capacity 1000. `FlushWrite` and `Rotate` requests return a oneshot result so callers observe enqueue completion or failure.
 
-On shutdown the actor processes queued messages before closing the database. treedb writes remain write-behind JSONL entries with an atomic temporary-file rename for rotation.
+On shutdown the actor processes queued messages before closing the database. treedb writes remain write-behind JSONL entries with an atomic temporary-file rename for rotation. JSONL append order follows write-channel submission order; concurrent submissions may interleave but must not be lost.
 
 ### Action scheduling
 

@@ -560,13 +560,19 @@ mod tests {
 
     use std::{
         collections::{BTreeMap, BTreeSet, HashMap},
+        path::Path,
         sync::{Arc, Mutex},
         time::Duration,
     };
 
     use serde_json::Value;
     use tempfile::{NamedTempFile, TempDir};
-    use tokio::{fs::File, sync::mpsc};
+    use tokio::{
+        fs::{File, read_to_string},
+        sync::mpsc,
+        task::JoinSet,
+        time::sleep,
+    };
     use tracing::{
         Event,
         field::{Field, Visit},
@@ -855,5 +861,88 @@ mod tests {
         assert!(collector.contains("v3::persistence::write_send_failed"));
         assert!(collector.contains("filter=test-tree"));
         assert!(collector.contains("error="));
+    }
+
+    async fn read_tree_keys(dir: &Path, name: &str) -> Vec<u64> {
+        let content = read_to_string(dir.join(DB_NAME)).await.unwrap();
+        let lines = content
+            .lines()
+            .map(|line| serde_json::from_str::<Value>(line).unwrap())
+            .collect::<Vec<_>>();
+        let tree_id = lines
+            .iter()
+            .find(|entry| entry["t"] == 0 && entry["v"].as_str() == Some(name))
+            .expect("tree registration entry")["k"]
+            .as_u64()
+            .unwrap();
+
+        lines
+            .iter()
+            .filter(|entry| entry["t"] == tree_id && entry["v"].is_number())
+            .map(|entry| entry["k"].as_u64().unwrap())
+            .collect()
+    }
+
+    #[tokio::test]
+    async fn write_channel_preserves_submission_order() {
+        let dir = TempDir::new().unwrap();
+        let mut db = Database::from_dir(dir.path().to_path_buf(), None)
+            .await
+            .unwrap();
+        let mut tree: Tree<u64, u64> = db
+            .open_tree(
+                "stress".into(),
+                Duration::from_secs(3600),
+                |(key, value)| Ok((to_u64(&key)?, to_u64(&value)?)),
+            )
+            .await
+            .unwrap();
+
+        for i in 0..1000u64 {
+            tree.insert(i, i).await;
+        }
+        sleep(Duration::from_millis(2200)).await;
+
+        let keys = read_tree_keys(dir.path(), "stress").await;
+        assert_eq!(keys.len(), 1000, "unexpected key count");
+        for (index, key) in keys.iter().enumerate() {
+            assert_eq!(*key, index as u64, "first mismatch at index {index}");
+        }
+    }
+
+    #[tokio::test]
+    async fn concurrent_writes_are_not_lost() {
+        let dir = TempDir::new().unwrap();
+        let mut db = Database::from_dir(dir.path().to_path_buf(), None)
+            .await
+            .unwrap();
+        let mut trees = Vec::new();
+        for _ in 0..4 {
+            trees.push(
+                db.open_tree::<u64, u64, _>(
+                    "stress".into(),
+                    Duration::from_secs(3600),
+                    |(key, value)| Ok((to_u64(&key)?, to_u64(&value)?)),
+                )
+                .await
+                .unwrap(),
+            );
+        }
+
+        let mut tasks = JoinSet::new();
+        for (worker, mut tree) in trees.into_iter().enumerate() {
+            tasks.spawn(async move {
+                for i in 0..250u64 {
+                    let key = worker as u64 * 250 + i;
+                    tree.insert(key, key).await;
+                }
+            });
+        }
+        while tasks.join_next().await.is_some() {}
+        sleep(Duration::from_millis(2200)).await;
+
+        let mut keys = read_tree_keys(dir.path(), "stress").await;
+        keys.sort_unstable();
+        assert_eq!(keys, (0..1000).collect::<Vec<_>>());
     }
 }

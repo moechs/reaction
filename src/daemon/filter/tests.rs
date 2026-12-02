@@ -544,6 +544,50 @@ async fn owner_uses_injected_time_source() {
 }
 
 #[tokio::test]
+async fn owner_keeps_ordered_times_for_bursts_of_lines() {
+    let bed = TestBed::default();
+    let patterns = Pattern::new_map("num", "[0-9]+").unwrap();
+    let filter = Filter::new_static(
+        vec![Action::new(
+            vec!["true"],
+            None,
+            false,
+            "s1",
+            "f1",
+            "a1",
+            &patterns,
+            0,
+        )],
+        vec!["^<num>$"],
+        Some(2),
+        Some("1h"),
+        "s1",
+        "f1",
+        Duplicate::Rerun,
+        &patterns,
+    );
+
+    let now = Time::from_nanos(1_000_000_000);
+    let bed = bed.part2(filter, now, None).await;
+
+    for i in 0..1000u64 {
+        let line_time = now + Time::from_nanos(i * 1_000_000);
+        assert_eq!(
+            bed.manager
+                .handle_line(&i.to_string(), line_time, &mut LineContext::default())
+                .await,
+            React::Match
+        );
+    }
+
+    let state = bed.manager.state_snapshot().await;
+    assert_eq!(state.ordered_times.len(), 1000);
+    assert_eq!(state.matches.len(), 1000);
+    let keys = state.ordered_times.keys().copied().collect::<Vec<_>>();
+    assert!(keys.windows(2).all(|window| window[0] < window[1]));
+}
+
+#[tokio::test]
 async fn one_db_match_one_runtime_match_one_action() {
     for dup in [Duplicate::Rerun, Duplicate::Extend, Duplicate::Ignore] {
         let bed = TestBed::default();
