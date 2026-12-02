@@ -43,20 +43,6 @@ streams:
     - cat
     - access.log
     filters:
-      from_jsonnet:
-        regex:
-        - ^<mypat>
-        duplicate: extend
-        actions:
-          ban:
-            cmd:
-            - ban
-            - <mypat>
-          unban:
-            cmd:
-            - unban
-            - <mypat>
-            after: 42s
       from_yaml:
         regex:
         - ^'<mypat>'

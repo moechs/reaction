@@ -4,6 +4,7 @@
 
 - Refactor the internal daemon runtime around `FilterStateOwner`, `PersistenceActor` and `ActionScheduler`.
 - Preserve the v2 user contract: configuration, CLI, client protocol, plugin lifecycle and database tree names are unchanged.
+- Configuration directories now apply filename-ordered replacement for named plugin, pattern and stream objects instead of recursively merging them.
 - Cancel pending scheduled actions on `flush` and shutdown while preserving `onexit` semantics.
 - Add migration, tombstone and failure-policy regression tests, including a startup-abort check against a corrupted v2 database.
 

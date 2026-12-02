@@ -1,5 +1,5 @@
 use std::{
-    collections::{BTreeMap, btree_map::Entry},
+    collections::BTreeMap,
     fs::File,
     io,
     path::{Path, PathBuf},
@@ -174,45 +174,10 @@ where
 
 impl Config {
     fn merge(&mut self, mut other: Config) -> Result<(), String> {
-        for (key, plugin) in other.plugins.into_iter() {
-            match self.plugins.entry(key) {
-                Entry::Vacant(e) => {
-                    e.insert(plugin);
-                }
-                Entry::Occupied(mut e) => {
-                    e.get_mut()
-                        .merge(plugin)
-                        .map_err(|err| format!("Plugin {}: {}", e.key(), err))?;
-                }
-            }
-        }
-
-        for (key, pattern) in other.patterns.into_iter() {
-            match self.patterns.entry(key) {
-                Entry::Vacant(e) => {
-                    e.insert(pattern);
-                }
-                Entry::Occupied(e) => {
-                    return Err(format!(
-                        "pattern {} is already defined. pattern definitions can't be spread accross multiple files.",
-                        e.key()
-                    ));
-                }
-            }
-        }
-
-        for (key, stream) in other.streams.into_iter() {
-            match self.streams.entry(key) {
-                Entry::Vacant(e) => {
-                    e.insert(stream);
-                }
-                Entry::Occupied(mut e) => {
-                    e.get_mut()
-                        .merge(stream)
-                        .map_err(|err| format!("Stream {}: {}", e.key(), err))?;
-                }
-            }
-        }
+        // Named second-level objects are replaced as a whole by later files.
+        self.plugins.extend(other.plugins);
+        self.patterns.extend(other.patterns);
+        self.streams.extend(other.streams);
 
         self.start.append(&mut other.start);
         self.stop.append(&mut other.stop);
@@ -841,7 +806,7 @@ mod tests {
     }
 
     #[test]
-    fn merge_config_same_patterns() {
+    fn merge_config_same_patterns_uses_later_file() {
         let mut cfg_org = parse_config_json(
             r#"{
                 "patterns": {
@@ -864,8 +829,35 @@ mod tests {
         )
         .unwrap();
 
-        let res = cfg_org.merge(cfg_oth);
-        assert!(res.is_err());
+        cfg_org.merge(cfg_oth).unwrap();
+        assert_eq!(cfg_org.patterns.get("zero").unwrap().regex, "00");
+    }
+
+    #[test]
+    fn merge_config_same_plugins_uses_later_file() {
+        let mut cfg_org = parse_config_json(
+            r#"{
+                "plugins": {
+                    "test": { "path": "/tmp/first", "systemd": true }
+                },
+                {{STREAMS}}
+            }"#,
+        )
+        .unwrap();
+        let cfg_oth = parse_config_json(
+            r#"{
+                "plugins": {
+                    "test": { "path": "/tmp/second", "systemd": false }
+                }
+            }"#,
+        )
+        .unwrap();
+
+        cfg_org.merge(cfg_oth).unwrap();
+        let plugin = cfg_org.plugins.get("test").unwrap();
+        assert_eq!(plugin.path, "/tmp/second");
+        assert!(!plugin.systemd);
+        assert_eq!(cfg_org.plugins.len(), 1);
     }
 
     #[test]
@@ -904,7 +896,7 @@ mod tests {
     }
 
     #[test]
-    fn merge_config_same_streams_distinct_filters() {
+    fn merge_config_same_streams_uses_later_filters() {
         let mut cfg_org = parse_config_json(
             r#"{
                 {{PATTERNS}},
@@ -953,13 +945,13 @@ mod tests {
         assert_eq!(cfg_org.streams.len(), 1);
 
         let filters = &cfg_org.streams.get("echo").unwrap().filters;
-        assert!(filters.contains_key("f1"));
+        assert!(!filters.contains_key("f1"));
         assert!(filters.contains_key("f2"));
-        assert_eq!(filters.len(), 2);
+        assert_eq!(filters.len(), 1);
     }
 
     #[test]
-    fn merge_config_same_streams_distinct_command() {
+    fn merge_config_same_streams_uses_later_command() {
         let mut cfg_org = parse_config_json(
             r#"{
                 {{PATTERNS}},
@@ -983,8 +975,8 @@ mod tests {
         )
         .unwrap();
 
-        let res = cfg_org.merge(cfg_oth);
-        assert!(res.is_err());
+        cfg_org.merge(cfg_oth).unwrap();
+        assert_eq!(cfg_org.streams.get("echo").unwrap().cmd, ["true"]);
     }
 
     #[test]
@@ -1012,23 +1004,24 @@ mod tests {
         .unwrap();
 
         cfg_org.merge(cfg_oth).unwrap();
-        cfg_org.setup().unwrap();
         assert!(cfg_org.streams.contains_key("echo"));
         assert_eq!(cfg_org.streams.len(), 1);
         let stream = cfg_org.streams.get("echo").unwrap();
         assert_eq!(stream.cmd.len(), 1);
-        assert_eq!(stream.filters.len(), 1);
+        assert!(stream.filters.is_empty());
     }
 
     #[test]
-    fn merge_config_same_streams_same_filters() {
+    fn merge_config_same_streams_same_filters_uses_later_file() {
         let mut cfg_org = parse_config_json(
             r#"{
                 {{PATTERNS}},
                 "streams": {
                     "echo": {
                         "cmd": ["echo"],
-                        {{FILTERS}}
+                        "filters": {
+                            "dummy": { "regex": ["abc"], "actions": { "act": { "cmd": ["echo", "1"] } } }
+                        }
                     }
                 }
             }"#,
@@ -1039,15 +1032,29 @@ mod tests {
                 "streams": {
                     "echo": {
                         "cmd": ["echo"],
-                        {{FILTERS}}
+                        "filters": {
+                            "dummy": { "regex": ["def"], "actions": { "act": { "cmd": ["echo", "2"] } } }
+                        }
                     }
                 }
             }"#,
         )
         .unwrap();
 
-        let res = cfg_org.merge(cfg_oth);
-        assert!(res.is_err());
+        cfg_org.merge(cfg_oth).unwrap();
+        cfg_org.setup().unwrap();
+        let stream = cfg_org.streams.get("echo").unwrap();
+        assert!(
+            stream
+                .filters
+                .get("dummy")
+                .unwrap()
+                .hint_regexes()
+                .unwrap()
+                .first()
+                .unwrap()
+                .contains("def")
+        );
     }
 
     #[test]

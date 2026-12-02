@@ -10,6 +10,7 @@ This document describes the long-term runtime boundaries implemented in this for
 The internal runtime refactor did not introduce a new product generation. Existing v2 behavior remains the user contract:
 
 - Configuration files load without a version field or schema migration.
+- In a configuration directory, files are loaded in filename order. Named second-level objects (`plugins.<name>`, `patterns.<name>`, `streams.<name>`) are replaced as a whole by later files; deeper objects such as a stream's `filters` are not merged. `start` and `stop` lists are appended in file order, and top-level scalars keep their existing merge rules.
 - CLI commands, JSON output, exit codes and the Unix-socket protocol keep their existing shapes.
 - Existing plugins and their configuration keep working without protocol changes.
 - A v2 database is read and migrated in place; unexpired pending triggers and their remaining action counts survive.
