@@ -321,7 +321,12 @@ impl NftablesBackend {
 }
 
 fn normalize_nft_text(text: &str) -> String {
-    text.split_whitespace().collect::<Vec<_>>().join(" ")
+    // nft normalizes inline set separators and line continuations differently
+    // from the configured ruleset, so compare only the meaningful tokens.
+    text.replace([',', '\\'], " ")
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
 }
 
 fn config_requires_policy_drop(ruleset: &str) -> bool {

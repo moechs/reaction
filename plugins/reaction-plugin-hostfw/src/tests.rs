@@ -1462,6 +1462,60 @@ fn post_apply_verification_accepts_inline_sets_and_continued_rules() {
 }
 
 #[test]
+fn post_apply_verification_accepts_multiline_inline_sets() {
+    let config = RootOptions::from_values(vec![value(
+        r#"{"sets":{"bans":{}},"ruleset":"chain input {\n  type filter hook input priority -10; policy drop;\n  icmpv6 type {\n    nd-neighbor-solicit,\n    nd-neighbor-advert,\n    nd-router-solicit,\n    nd-router-advert\n  } accept\n  ip saddr @bans4 drop\n}"}"#,
+    )])
+    .unwrap();
+    let rendered = RenderedRuleset::render(&config, &BTreeMap::new()).unwrap();
+    let table = "table inet hostfw { chain input { type filter hook input priority -10; policy drop; icmpv6 type { nd-neighbor-solicit nd-neighbor-advert nd-router-solicit nd-router-advert } accept ip saddr @bans4 drop } set bans4 { } set bans6 { } }";
+    let backend = NftablesBackend::with_runners(
+        Arc::new(FakeNft::default().with_table_output(table).with_set_output(
+            "table inet hostfw { set bans4 { elements = { } } set bans6 { elements = { } } }",
+        )),
+        Arc::new(FakeCommands::nf_tables()),
+    );
+
+    backend.verify(&rendered).unwrap();
+}
+
+#[test]
+fn post_apply_verification_accepts_multiline_inline_maps() {
+    let config = RootOptions::from_values(vec![value(
+        r#"{"sets":{"bans":{}},"ruleset":"chain input {\n  type filter hook input priority -10; policy drop;\n  ct state vmap {\n    invalid : drop,\n    established : accept,\n    related : accept\n  }\n  ip saddr @bans4 drop\n}"}"#,
+    )])
+    .unwrap();
+    let rendered = RenderedRuleset::render(&config, &BTreeMap::new()).unwrap();
+    let table = "table inet hostfw { chain input { type filter hook input priority -10; policy drop; ct state vmap { invalid : drop established : accept related : accept } ip saddr @bans4 drop } set bans4 { } set bans6 { } }";
+    let backend = NftablesBackend::with_runners(
+        Arc::new(FakeNft::default().with_table_output(table).with_set_output(
+            "table inet hostfw { set bans4 { elements = { } } set bans6 { elements = { } } }",
+        )),
+        Arc::new(FakeCommands::nf_tables()),
+    );
+
+    backend.verify(&rendered).unwrap();
+}
+
+#[test]
+fn post_apply_verification_ignores_output_line_continuations() {
+    let config = RootOptions::from_values(vec![value(
+        r#"{"sets":{"bans":{}},"ruleset":"chain input { type filter hook input priority -10; policy drop; tcp dport { 80, 443 } accept }"}"#,
+    )])
+    .unwrap();
+    let rendered = RenderedRuleset::render(&config, &BTreeMap::new()).unwrap();
+    let table = "table inet hostfw { chain input { type filter hook input priority -10; policy drop; tcp dport { 80, \\ 443 } accept } set bans4 { } set bans6 { } }";
+    let backend = NftablesBackend::with_runners(
+        Arc::new(FakeNft::default().with_table_output(table).with_set_output(
+            "table inet hostfw { set bans4 { elements = { } } set bans6 { elements = { } } }",
+        )),
+        Arc::new(FakeCommands::nf_tables()),
+    );
+
+    backend.verify(&rendered).unwrap();
+}
+
+#[test]
 fn deleting_a_missing_element_is_idempotent() {
     let config = RootOptions::from_values(vec![value(r#"{"sets":{"bans":{}}}"#)]).unwrap();
     let rendered = RenderedRuleset::render(&config, &BTreeMap::new()).unwrap();
