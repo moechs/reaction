@@ -144,7 +144,6 @@ async fn conf_action_standalone() {
     }
 }
 
-// TODO
 #[tokio::test]
 async fn conf_action_merge() {
     let mut plugin = Plugin::default();

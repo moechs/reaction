@@ -359,9 +359,6 @@ impl<T> ValueType for T where T: Ord + Serialize + DeserializeOwned + Clone {}
 /// Write operations are asynchronously persisted on disk by its parent [`Database`].
 /// They will never block.
 pub struct Tree<K: KeyType, V: ValueType> {
-    // FIXME implement id as a u64 instead?
-    // Could permit to send more direct database entries.
-    // Database should write special entries as soon as a tree is opened.
     /// The name of the tree
     id: String,
     /// The duration for which the data in the tree must be persisted to disk.
@@ -432,12 +429,6 @@ impl DatabaseManager {
     pub fn handle_open_tree(&mut self, open_tree: OpenTree) {
         let _ = open_tree.resp.send(self.loaded_db.remove(&open_tree.name));
     }
-
-    // TODO keep only tree names, and use it for next db rotation to remove associated entries
-    // Drops Trees that have not been loaded already
-    // pub fn drop_trees(&mut self) {
-    //     self.loaded_db = HashMap::default();
-    // }
 }
 
 // Gives access to all read-only functions

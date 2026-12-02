@@ -10,9 +10,6 @@
 #
 # On the opposite of heavy-load.yml, this test is closer to real-life regex complexity.
 #
-# It has been created to test the performance improvements of
-# the previous commit: ad6b0faa30c1af84360f66074a917b4bf6cda10a
-#
 # On this test, most lines don't match anything, so most time is spent matching regexes.
 
 concurrency: 0

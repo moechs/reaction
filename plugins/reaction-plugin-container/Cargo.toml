@@ -4,7 +4,7 @@ description = "Container log stream plugin for reaction (Docker)"
 version = "0.1.0"
 edition = "2024"
 license = "AGPL-3.0"
-repository = "https://github.com/moechs/reaction/tree/main/plugins/reaction-plugin-container"
+repository = "https://github.com/moechs/reaction"
 keywords = ["security", "docker", "containers", "logs", "monitoring"]
 default-run = "reaction-plugin-container"
 

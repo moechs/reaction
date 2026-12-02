@@ -21,19 +21,6 @@ pub const ALPN: [&[u8]; 1] = ["reaction_cluster_1".as_bytes()];
 
 pub type UtcLine = (Arc<String>, Time);
 
-// pub fn transport_config() -> TransportConfig {
-//     // FIXME higher timeouts and keep alive
-//     let mut transport = TransportConfig::default();
-//     transport
-//         .max_idle_timeout(Some(Duration::from_millis(2000).try_into().unwrap()))
-//         .keep_alive_interval(Some(Duration::from_millis(200)));
-//     transport
-// }
-
-// pub fn connect_config() -> ConnectOptions {
-//     ConnectOptions::new().with_transport_config(transport_config().into())
-// }
-
 pub async fn bind(stream: &StreamInit) -> Result<Endpoint, String> {
     let mut builder = Endpoint::builder(presets::Minimal)
         .secret_key(stream.secret_key.clone())

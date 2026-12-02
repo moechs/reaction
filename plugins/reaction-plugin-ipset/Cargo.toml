@@ -27,4 +27,4 @@ revision = ""
 assets = [
 	[ "target/release/reaction-plugin-ipset", "/usr/bin/reaction-plugin-ipset", "755" ],
 ]
-depends = ["libipset-dev", "reaction"]
+depends = ["libipset13", "reaction"]

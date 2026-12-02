@@ -14,11 +14,11 @@ then
 fi
 
 rm -f reaction.db 
-cargo build --release --bins
+cargo build --locked --release --bins
 sudo systemd-run --wait \
 	-p User="$(id -nu)" \
 	-p MemoryAccounting=yes \
 	-p IOAccounting=yes \
 	-p WorkingDirectory="$(pwd)" \
-	-p Environment=PATH=/run/current-system/sw/bin/ \
+	-p "Environment=PATH=$PATH" \
 	sh -c "for i in 1 2; do ./target/release/reaction start -c '$1' -l ERROR -s ./reaction.sock; done"

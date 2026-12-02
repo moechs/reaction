@@ -590,7 +590,6 @@ pub mod tests {
         assert_eq!(filter.longuest_action_duration, two_minutes);
     }
 
-    // todo split, let get_match_from_patterns_here & move get_match in as_regex.rs
     #[test]
     fn get_match() {
         let name = "name".to_string();

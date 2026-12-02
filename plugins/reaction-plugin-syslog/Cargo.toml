@@ -4,7 +4,7 @@ description = "Syslog input stream plugin for reaction"
 version = "0.1.0"
 edition = "2024"
 license = "AGPL-3.0"
-repository = "https://github.com/moechs/reaction/tree/main/plugins/reaction-plugin-syslog"
+repository = "https://github.com/moechs/reaction"
 keywords = ["security", "syslog", "logs", "monitoring"]
 default-run = "reaction-plugin-syslog"
 

@@ -3,13 +3,13 @@ reaction.db
 /reaction*.sock
 /reaction.lock
 /result
-/wiki
 *.deb
 *.minisig
 *.qcow2
 *.swp
 /target
 /local
+__pycache__/
 .direnv
 .vscode/
 

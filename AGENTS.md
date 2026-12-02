@@ -81,7 +81,6 @@ This section is the authoritative contributor/AI workflow for this fork. It appl
 ### Git workflow
 
 - Branch from `main`; keep one logical change per commit.
-- Commit at each logical phase boundary. Once a phase's acceptance checks pass, create its commit before starting the next phase; AI agents must not leave multiple phases uncommitted in the working tree unless explicitly asked.
 - Branch names: `feat/`, `fix/`, `docs/`, `test/`, `refactor/` or `chore/` followed by a short description. Release versions are recorded with tags, not release branches.
 - Use Conventional Commits:
 

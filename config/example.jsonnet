@@ -34,8 +34,8 @@ local banFor(time) = {
 };
 
 // See usage of this function around L90
-// Generates a command for iptables and ip46tables
-local ip46tables(arguments) = [
+// Generates commands for both iptables and ip6tables
+local iptablesDualStack(arguments) = [
   ['iptables', '-w'] + arguments,
   ['ip6tables', '-w'] + arguments,
 ];
@@ -96,20 +96,20 @@ local ip46tables(arguments) = [
   // Those commands will be executed in order at start, before everything else
   start:
     // Create an iptables chain for reaction
-    ip46tables(['-N', 'reaction']) +
+    iptablesDualStack(['-N', 'reaction']) +
     // Insert this chain as the first item of the INPUT & FORWARD chains (for incoming connections)
-    ip46tables(['-I', 'INPUT', '-p', 'all', '-j', 'reaction']) +
-    ip46tables(['-I', 'FORWARD', '-p', 'all', '-j', 'reaction']),
+    iptablesDualStack(['-I', 'INPUT', '-p', 'all', '-j', 'reaction']) +
+    iptablesDualStack(['-I', 'FORWARD', '-p', 'all', '-j', 'reaction']),
 
   // Those commands will be executed in order at stop, after everything else
   stop:
     // Remove the chain from the INPUT & FORWARD chains
-    ip46tables(['-D', 'INPUT', '-p', 'all', '-j', 'reaction']) +
-    ip46tables(['-D', 'FORWARD', '-p', 'all', '-j', 'reaction']) +
+    iptablesDualStack(['-D', 'INPUT', '-p', 'all', '-j', 'reaction']) +
+    iptablesDualStack(['-D', 'FORWARD', '-p', 'all', '-j', 'reaction']) +
     // Empty the chain
-    ip46tables(['-F', 'reaction']) +
+    iptablesDualStack(['-F', 'reaction']) +
     // Delete the chain
-    ip46tables(['-X', 'reaction']),
+    iptablesDualStack(['-X', 'reaction']),
 
 
   // streams are commands

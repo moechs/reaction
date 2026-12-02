@@ -1,13 +1,13 @@
 [package]
 name = "reaction"
-version = "2.8.4"
+version = "3.0.0"
 edition = "2024"
 authors = ["ppom <reaction@ppom.me>"]
 license = "AGPL-3.0"
 description = "Scan logs and take action"
 readme = "README.md"
 homepage = "https://framagit.org/ppom/reaction"
-repository = "https://framagit.org/ppom/reaction"
+repository = "https://github.com/moechs/reaction"
 keywords = ["security", "sysadmin", "fail2ban", "logs", "monitoring"]
 build = "build.rs"
 default-run = "reaction"

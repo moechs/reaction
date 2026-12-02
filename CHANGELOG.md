@@ -1,14 +1,15 @@
 ## Changelog
 
-## Unreleased
+## v3.0.0
 
 - Refactor the internal daemon runtime around `FilterStateOwner`, `PersistenceActor` and `ActionScheduler`.
-- Preserve the v2 user contract: configuration, CLI, client protocol, plugin lifecycle and database tree names are unchanged.
+- Preserve the CLI, client protocol, plugin lifecycle and database tree names. Configuration files load without a version field or migration.
 - Configuration directories now apply filename-ordered replacement for named plugin, pattern and stream objects instead of recursively merging them.
 - Cancel pending scheduled actions on `flush` and shutdown while preserving `onexit` semantics.
 - Add migration, tombstone and failure-policy regression tests, including a startup-abort check against a corrupted v2 database.
 - Drop persisted matches whose value count no longer matches the filter's pattern set and skip actions whose runtime match is incompatible.
 - Add treedb stress tests for JSONL append order and concurrent write durability.
+- Clean up stale development fixtures, release metadata and configuration examples for the 3.0.0 baseline.
 
 ## v2.8.4
 

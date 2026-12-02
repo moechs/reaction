@@ -29,9 +29,6 @@ use tracing::{debug, warn};
 
 use crate::concepts::merge_attrs;
 
-// TODO commented options block execution of program,
-// while developping in my home directory.
-// Some options may still be useful in production environments.
 fn systemd_default_options(working_directory: &str) -> BTreeMap<String, Vec<String>> {
     BTreeMap::from(
         [
@@ -47,7 +44,6 @@ fn systemd_default_options(working_directory: &str) -> BTreeMap<String, Vec<Stri
             ("PrivateDevices", vec!["true"]),
             ("PrivateMounts", vec!["true"]),
             ("PrivateTmp", vec!["true"]),
-            // ("PrivateUsers", vec!["true"]),
             ("ProcSubset", vec!["pid"]),
             ("ProtectClock", vec!["true"]),
             ("ProtectControlGroups", vec!["true"]),
@@ -73,13 +69,6 @@ fn systemd_default_options(working_directory: &str) -> BTreeMap<String, Vec<Stri
                 "SystemCallFilter",
                 vec!["@system-service", "~@privileged", "~@resources", "~@setuid"],
             ),
-            // User
-            // FIXME Setting another user doesn't work, because of stdio pipe permission errors
-            // ("DynamicUser", vec!["true"]),
-            // ("User", vec!["reaction-plugin-test"]),
-            // Too restrictive
-            // ("NoExecPaths", vec!["/"]),
-            // ("RestrictAddressFamilies", vec![""]),
         ]
         .map(|(k, v)| (k.into(), v.into_iter().map(|v| v.into()).collect())),
     )

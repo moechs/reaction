@@ -595,7 +595,6 @@ fn run_commands(commands: &Vec<Vec<String>>, moment: &str) -> bool {
     let mut ok = true;
     for command in commands {
         info!("{} command: run {:?}\n", moment, command);
-        // TODO reaction-go waits the subprocess completion for a minute maximum
         match Command::new(&command[0])
             .args(&command[1..])
             .stdin(Stdio::null())

@@ -1,5 +1,5 @@
 #!/usr/bin/env nix-shell
-#!nix-shell -i python3 -p "python3.withPackages (ps: with ps; [ requests ])" -p debian-devscripts git minisign docker cargo-deb
+#!nix-shell -i python3 -p python3 git minisign docker cargo-deb
 import argparse
 import http.client
 import json
@@ -137,7 +137,7 @@ $ sudo systemctl enable --now reaction.service
                 "rust:reaction",
                 "sh", "-c",
                 " && ".join([
-                    f"cargo build --release --target {architecture_rs} --package {binary}"
+                    f"cargo build --locked --release --target {architecture_rs} --package {binary}"
                     for binary in binaries
                 ])
             ]
@@ -187,10 +187,13 @@ $ sudo systemctl enable --now reaction.service
             # Man pages
             "reaction.1",
             "reaction-flush.1",
+            "reaction-rotate.1",
             "reaction-show.1",
             "reaction-start.1",
-            "reaction-test-regex.1",
             "reaction-test-config.1",
+            "reaction-test-filter.1",
+            "reaction-test-regex.1",
+            "reaction-trigger.1",
         ]
         for file in files:
             shutil.copy(file, pkg_name)
@@ -238,9 +241,9 @@ curl -O https://static.ppom.me/reaction/releases/{tag}/{tar_name} \\
         && sudo make install
 ```
 
-If you want to install the ipset plugin as well:
+The archive installs all shipped plugins. Install their runtime libraries before starting reaction:
 ```bash
-sudo apt install -y libipset-dev && sudo make install-ipset
+sudo apt install -y libipset13 libnftables1
 ```
 """.strip()
         )

@@ -15,9 +15,6 @@ definitions:
   - &ip6tablesban [ 'ip6tables', '-w', '-A', 'reaction', '-s', '<ip>', '-j', 'DROP' ]
   - &ip4tablesunban [ 'iptables', '-w', '-D', 'reaction', '-s', '<ip>', '-j', 'DROP' ]
   - &ip6tablesunban [ 'ip6tables', '-w', '-D', 'reaction', '-s', '<ip>', '-j', 'DROP' ]
-# ip46tables is a minimal C program (only POSIX dependencies) present as a subdirectory.
-# it permits to handle both ipv4/iptables and ipv6/ip6tables commands
-
 # where the state (database) must be
 # defaults to /var/lib/reaction
 # state_directory: '/var/lib/reaction'

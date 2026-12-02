@@ -131,7 +131,6 @@ mod tests {
         );
     }
 
-    // TODO move things here
     #[test]
     fn setup_regexes() {
         let name = "name".to_string();

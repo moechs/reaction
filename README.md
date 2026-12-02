@@ -6,14 +6,14 @@ A common usage is to scan ssh and webserver logs, and to ban hosts that cause mu
 
 ## About this fork
 
-This repository is a personal fork of [reaction](https://framagit.org/ppom/reaction), maintained for use in my homelab. Prebuilt images are available on Docker Hub as [`moechs/reaction`](https://hub.docker.com/r/moechs/reaction).
+This repository is a fork of [reaction](https://framagit.org/ppom/reaction), maintained independently as the 3.0.0 series. Prebuilt multi-architecture images are published on Docker Hub as [`moechs/reaction`](https://hub.docker.com/r/moechs/reaction); source and issue tracking are on [GitHub](https://github.com/moechs/reaction).
 
 Two input plugins are added on top of the upstream code:
 
 - `reaction-plugin-container`: feeds stdout/stderr from running containers into reaction streams via the Docker Engine API.
 - `reaction-plugin-syslog`: receives syslog messages over UDP or TCP and feeds them into reaction streams.
 
-Together with reaction core, they are used to monitor application logs and trigger firewall bans on repeated malicious requests. The daemon runtime keeps filter state, database writes and action scheduling in dedicated owner tasks while preserving the existing configuration, CLI, client protocol and database contract; no new configuration schema is introduced.
+The daemon runtime keeps filter state, database writes and action scheduling in dedicated owner tasks. Configuration files load without a version field or schema migration; configuration directories apply filename-ordered replacement for named objects; see [`docs/RUNTIME_CONTRACT.md`](docs/RUNTIME_CONTRACT.md).
 
 🚧 This program hasn't received external security audit yet. However, it already works well on many servers 🚧
 
@@ -36,10 +36,10 @@ reaction does not have all the features of the honorable fail2ban, but it's more
 [🇬🇧 in-depth blog article](https://blog.ppom.me/en-reaction)
 / [🇫🇷 french version](https://blog.ppom.me/fr-reaction)
 
-## Rust rewrite
+## Rust implementation
 
-reaction v2.x is a complete Rust rewrite of reaction.
-It's in feature parity with the Go version, v1.x, which is now deprecated.
+reaction 3.x is the current Rust implementation of reaction, descended from the v2.x Rust rewrite.
+The original Go implementation, v1.x, is deprecated.
 
 See https://blog.ppom.me/en-reaction-v2.
 
@@ -156,17 +156,18 @@ local banFor(time) = {
 
 ### Database
 
-The embedded database is stored in the working directory (but can be overriden by the `state_directory` config option).
-If you don't know where to start reaction, `/var/lib/reaction` should be a sane choice.
+The embedded database defaults to `/var/lib/reaction` and can be relocated with the `state_directory` config option. Runtime files such as the client socket and database lock default to `/run/reaction` and can be relocated with `runtime_directory`.
 
 ### CLI
 
 - `reaction start` runs the server
-- `reaction show` show pending actions (ie. show current bans)
-- `reaction flush` permits to run pending actions (ie. clear bans)
-- `reaction trigger` permits to manually trigger a filter (ie. run custom ban)
-- `reaction test-regex` permits to test regexes
-- `reaction test-config` shows loaded configuration
+- `reaction show` shows pending actions (ie. current bans)
+- `reaction flush` runs pending actions immediately (ie. clears bans)
+- `reaction trigger` manually triggers a filter (ie. runs a custom ban)
+- `reaction rotate` rotates the state database
+- `reaction test-regex` tests regexes against sample lines
+- `reaction test-filter` tests a filter definition
+- `reaction test-config` shows the loaded configuration
 - `reaction help` for full usage.
 
 ### old binaries
@@ -250,6 +251,8 @@ French version: [#reaction-dev-fr:club1.fr](https://matrix.to/#/#reaction-dev-fr
 
 ## Help
 
+For this fork, open an issue in [the GitHub repository](https://github.com/moechs/reaction/issues). The following upstream channels are described for reference.
+
 You can ask for help in the issues or in this Matrix room: [#reaction-users-en:club1.fr](https://matrix.to/#/#reaction-users-en:club1.fr).
 French version: [#reaction-users-fr:club1.fr](https://matrix.to/#/#reaction-users-fr:club1.fr).
 You can alternatively send a mail: `reaction` on domain `ppom.me`.
@@ -258,6 +261,8 @@ There is also a [Fediverse account](https://rivals.space/@reaction) you can foll
 Don't hesitate to boost its posts to help people discover reaction!
 
 ## Funding
+
+The following describes the upstream project and its funding; it does not apply to this fork.
 
 This project was funded in 2025-2026 through the [NGI0 Core](https://nlnet.nl/core) Fund, a fund established by [NLnet](https://nlnet.nl) with financial support from the European Commission's [Next Generation Internet](https://ngi.eu) program.
 

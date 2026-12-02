@@ -25,4 +25,4 @@ revision = ""
 assets = [
 	[ "target/release/reaction-plugin-nftables", "/usr/bin/reaction-plugin-nftables", "755" ],
 ]
-depends = ["libnftables-dev", "reaction"]
+depends = ["libnftables1", "reaction"]

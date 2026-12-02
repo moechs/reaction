@@ -37,11 +37,11 @@ There is one file for each of its concepts: configuration, streams, filters, act
 
 ### `src/client/`
 
-Client code: `reaction show`, `reaction flush`, `reaction trigger`, `reaction test-regex`.
+Client code: `reaction show`, `reaction flush`, `reaction trigger`, `reaction rotate`, `reaction test-config`, `reaction test-regex` and `reaction test-filter`.
 
-- `request.rs`: commands requiring client/server communication: `show`, `flush` & `trigger`.
+- `request.rs`: commands requiring client/server communication: `show`, `flush`, `trigger` and `rotate`.
 - `test_config.rs`: `test-config` command.
-- `test_regex.rs`: `test-regex` command.
+- `test_regex.rs`: `test-regex` and `test-filter` commands.
 
 ### `src/daemon`
 
@@ -75,9 +75,13 @@ Its design is explained in the comments of its files:
 
 Shared plugin interface between reaction daemon and its plugins.
 
-Also defines some shared logic between them:
-- `shutdown.rs`: Logic for passing shutdown signal across all tasks
-- `parse_duration.rs` Duration parsing
+Also defines shared logic used by plugins:
+
+- `lib.rs`: shared plugin API types.
+- `time.rs`: duration parsing and time conversion helpers.
+- `merge.rs`: configuration merging helpers.
+- `line.rs`: line channel helpers.
+- `shutdown.rs`: shutdown signal propagation.
 
 ### `plugins/reaction-plugin-*`
 
