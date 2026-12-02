@@ -10,6 +10,10 @@ services:
     user: "0:0"
     cap_add:
       - NET_ADMIN
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
     stop_grace_period: 30s
     volumes:
       - ./reaction/config:/etc/reaction:ro

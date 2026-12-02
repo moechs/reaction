@@ -39,7 +39,7 @@ Repository features:
 ## Build and deployment
 
 - `Dockerfile.release`: production image; includes all shipped binaries, `config/docker.yml`, `LICENSE` and runtime dependencies.
-- `docker-compose.example.yml`: deployment example with host networking, `CAP_NET_ADMIN` and an optional restricted Docker socket proxy.
+- `docker-compose.example.yml`: deployment example with host networking, only `CAP_NET_ADMIN`, no-new-privileges and an optional restricted Docker socket proxy.
 - `.github/workflows/docker-publish.yml`: multi-architecture image workflow triggered by `main` and `v*` tags.
 - Plugin paths must be absolute. Plugins running inside containers need `systemd: false` because `run0` is unavailable.
 - Default paths: config `/etc/reaction`, state `/var/lib/reaction`, socket `/run/reaction/reaction.sock`.
@@ -48,6 +48,8 @@ Repository features:
 ## Conventions
 
 - Config files use `.yml`, `.yaml`, `.json` or `.jsonnet`. Inside a config directory, top-level files with those extensions are loaded.
+- `reaction-plugin-hostfw` is action-only and nftables-only; it adds no stream, rejects legacy iptables at startup, and does not change `reaction-plugin-nftables`.
+- `reaction-plugin-hostfw` adopts a compatible existing nftables table by default and synchronizes file-backed sets at startup; replacing the table requires explicit `force_overwrite: true`. Verification read errors keep the table, while confirmed mismatches follow `fail_open`. List validation limits are enabled by default and large list loads are chunked. Stable details live in `plugins/reaction-plugin-hostfw/README.md`.
 - Keep builds reproducible with `--locked`.
 - `n_nodes_simultaneous_startup` is ignored because of an upstream QUIC connection race.
 - Inherited configuration and CLI documentation lives upstream; this file documents only repository-specific contracts.

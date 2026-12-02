@@ -62,6 +62,21 @@ streams:
 }
 
 #[test]
+fn hostfw_test_config_loads() -> Result<(), Box<dyn Error>> {
+    let tmp_dir = TempDir::new()?;
+    let dest = tmp_dir.child("config.jsonnet");
+    common::copy_private_config(
+        Path::new("./tests/test-conf/test-hostfw.jsonnet"),
+        dest.path(),
+    )?;
+
+    let mut cmd = cargo_bin_cmd!("reaction");
+    cmd.args(["test-config", "--config", dest.path().to_str().unwrap()]);
+    cmd.assert().success();
+    Ok(())
+}
+
+#[test]
 fn example_configs_are_equal() {
     let tmp_dir = TempDir::new().unwrap();
     let outputs = ["config/example.yml", "config/example.jsonnet"]

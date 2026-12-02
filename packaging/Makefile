@@ -3,7 +3,7 @@ BINDIR = $(PREFIX)/bin
 MANDIR = $(PREFIX)/share/man/man1
 SYSTEMDDIR ?= $(PREFIX)/lib/systemd
 
-PLUGINS = reaction-plugin-container reaction-plugin-file reaction-plugin-httpban reaction-plugin-ipset reaction-plugin-nftables reaction-plugin-syslog reaction-plugin-virtual
+PLUGINS = reaction-plugin-container reaction-plugin-file reaction-plugin-hostfw reaction-plugin-httpban reaction-plugin-ipset reaction-plugin-nftables reaction-plugin-syslog reaction-plugin-virtual
 
 install: reaction $(PLUGINS)
 	install -Dm755 reaction $(DESTDIR)$(BINDIR)/reaction

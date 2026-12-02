@@ -4085,6 +4085,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "reaction-plugin-hostfw"
+version = "0.1.0"
+dependencies = [
+ "libnftables1-sys",
+ "notify",
+ "reaction-plugin",
+ "remoc",
+ "serde",
+ "serde_json",
+ "tokio",
+]
+
+[[package]]
 name = "reaction-plugin-httpban"
 version = "1.0.0"
 dependencies = [

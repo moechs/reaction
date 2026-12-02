@@ -4,6 +4,10 @@
 
 - Add `reaction-plugin-file`, an input plugin for text files with glob selection, filesystem-event wakeups with polling fallback, rotation and truncation handling, bounded backpressure, prefix templates and deterministic start position.
 - Add commented plugin examples to the YAML and JSONnet example configurations.
+- Add `reaction-plugin-hostfw`, an nftables-only host firewall plugin that owns one table, watches IP list files, and provides ban/unban actions. Container deployment notes cover the required privileges, mounts and standard `show`/`flush` commands.
+- Keep existing hostfw tables by default; set `force_overwrite: true` to replace them. Enable bad-line and shrink limits by default, chunk large list loads, and verify policy, rules and set elements after startup.
+- Fix hostfw verification against real nftables output for CIDR elements and inline set rules. Verification read errors keep the table; only confirmed mismatches follow `fail_open`.
+- Synchronize file-backed sets when adopting an existing hostfw table, include full mtime in watcher signatures, reject non-regular, symlinked or group-writable list files, treat full-address-space merges as dangerous, and compare shrink limits by covered address count. Deleting an absent element is now idempotent.
 
 ## v3.0.0
 

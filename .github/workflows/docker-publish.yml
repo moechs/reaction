@@ -67,9 +67,9 @@ jobs:
           file: '${{ env.DOCKERFILE }}'
           labels: |
             org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
-            org.opencontainers.image.documentation=https://framagit.org/ppom/reaction
+            org.opencontainers.image.documentation=https://github.com/moechs/reaction#readme
             org.opencontainers.image.licenses=AGPL-3.0
-            org.opencontainers.image.description=reaction with Docker log stream plugin and container deployment support
+            org.opencontainers.image.description=reaction with file, syslog, container and nftables host firewall plugins
           platforms: 'linux/${{ matrix.arch }}'
           outputs: 'type=image,name=${{ steps.names.outputs.image_name }},push-by-digest=true,name-canonical=true,push=true'
           provenance: false

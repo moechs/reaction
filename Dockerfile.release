@@ -18,6 +18,7 @@ RUN cargo build --locked --release --workspace \
       --bin reaction \
       --bin reaction-plugin-container \
       --bin reaction-plugin-file \
+      --bin reaction-plugin-hostfw \
       --bin reaction-plugin-httpban \
       --bin reaction-plugin-ipset \
       --bin reaction-plugin-nftables \
@@ -32,7 +33,6 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
       iptables \
       ipset \
       nftables \
-      inotify-tools \
       libipset13 \
       libnftables1 \
     && rm -rf /var/lib/apt/lists/* \
@@ -48,6 +48,7 @@ COPY LICENSE /usr/share/doc/reaction/LICENSE
 COPY --from=builder /reaction/target/release/reaction /usr/bin/reaction
 COPY --from=builder /reaction/target/release/reaction-plugin-container /usr/bin/
 COPY --from=builder /reaction/target/release/reaction-plugin-file /usr/bin/
+COPY --from=builder /reaction/target/release/reaction-plugin-hostfw /usr/bin/
 COPY --from=builder /reaction/target/release/reaction-plugin-httpban /usr/bin/
 COPY --from=builder /reaction/target/release/reaction-plugin-ipset /usr/bin/
 COPY --from=builder /reaction/target/release/reaction-plugin-nftables /usr/bin/

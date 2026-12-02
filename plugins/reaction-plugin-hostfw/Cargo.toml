@@ -1,0 +1,27 @@
+[package]
+name = "reaction-plugin-hostfw"
+version = "0.1.0"
+edition = "2024"
+description = "Host firewall management plugin for reaction"
+authors = ["reaction fork maintainers"]
+license = "AGPL-3.0"
+repository = "https://github.com/moechs/reaction"
+keywords = ["security", "firewall", "nftables", "reaction"]
+default-run = "reaction-plugin-hostfw"
+
+[dependencies]
+reaction-plugin.workspace = true
+remoc.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tokio = { workspace = true, features = ["macros", "rt-multi-thread", "sync"] }
+libnftables1-sys = "1.1.0"
+notify = "8.2.2"
+
+[package.metadata.deb]
+section = "net"
+revision = ""
+assets = [
+	[ "target/release/reaction-plugin-hostfw", "/usr/bin/reaction-plugin-hostfw", "755" ],
+]
+depends = ["libnftables1", "reaction"]
