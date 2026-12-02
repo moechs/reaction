@@ -1,13 +1,15 @@
 #!/usr/bin/env nix-shell
 #!nix-shell -i python3 -p python3 git minisign docker cargo-deb
 import argparse
-import http.client
-import json
 import os
 import shutil
 import subprocess
 import sys
-import tempfile
+
+# Unused while upstream publishing is disabled:
+# import http.client
+# import json
+# import tempfile
 
 
 def run_command(args, **kwargs):
@@ -61,8 +63,8 @@ def main():
     minisign_password = cmd.stdout
 
     if args.publish:
-        # Git push
-        run_command(["git", "push", "--tags"])
+        # Remote tag pushing is disabled together with upstream publishing.
+        # run_command(["git", "push", "--tags"])
 
         local_dir = os.path.join(root_dir, "local/static/reaction/releases/", tag)
     else:
@@ -120,6 +122,7 @@ $ sudo systemctl enable --now reaction.service
             "reaction",
             "reaction-plugin-container",
             "reaction-plugin-file",
+            "reaction-plugin-hostfw",
             "reaction-plugin-httpban",
             "reaction-plugin-ipset",
             "reaction-plugin-nftables",
@@ -149,6 +152,7 @@ $ sudo systemctl enable --now reaction.service
             "reaction",
             "reaction-plugin-container",
             "reaction-plugin-file",
+            "reaction-plugin-hostfw",
             "reaction-plugin-httpban",
             "reaction-plugin-ipset",
             "reaction-plugin-nftables",
@@ -272,77 +276,84 @@ curl -O https://static.ppom.me/reaction/releases/{tag}/{deb_names[i]} \\
 """.strip()
         )
 
-    if not args.publish:
+    if args.publish:
+        print("Publishing and remote tag pushing are disabled in this fork.")
         print("\n\n".join(instructions))
         return
 
-    # Push release in static.ppom.me
-    run_command(["dxfl", "deploy", "static.ppom.me", "./local/static/"])
+    print("\n\n".join(instructions))
+    return
 
-    # Create release in framagit
-    cmd = run_command(
-        ["rbw", "get", "framagit.org", "token"], capture_output=True, text=True
-    )
-    token = cmd.stdout.strip()
-    if token == "":
-        print("Could not retrieve token")
-        sys.exit(1)
-
-    # Make user edit the description
-    tmpdir = tempfile.TemporaryDirectory()
-    desc_path = tmpdir.name + "/description.md"
-    with open(desc_path, "w+") as desc_file:
-        desc_file.write("\n\n".join(instructions))
-    run_command(["vi", desc_path])
-
-    with open(desc_path) as desc_file:
-        description = desc_file.read().strip()
-
-    if description == "":
-        print()
-        print("User deleted emptied description, exiting.")
-        sys.exit(1)
-
-    # Construct JSON payload
-    files = [os.path.basename(file) for file in all_files]
-    data = {
-        "tag_name": tag,
-        "description": description,
-        "assets": {
-            "links": [
-                {
-                    "url": "https://"
-                    + f"static.ppom.me/reaction/releases/{tag}/{os.path.basename(file)}".replace(
-                        "//", "/"
-                    ),
-                    "name": file,
-                    "link_type": "other" if file.endswith(".minisig") else "package",
-                }
-                for file in files
-            ]
-        },
-    }
-
-    body = json.dumps(data)
-    print(body)
-
-    # Send POST request
-    headers = {
-        "Host": "framagit.org",
-        "Content-Type": "application/json",
-        "PRIVATE-TOKEN": token,
-    }
-
-    conn = http.client.HTTPSConnection("framagit.org")
-    conn.request("POST", "/api/v4/projects/90566/releases", body=body, headers=headers)
-    response = conn.getresponse()
-    body = json.loads(response.read())
-
-    if response.status != 201:
-        print(
-            f"sending message failed: status: {response.status}, reason: {response.reason}, message: {body.message}"
-        )
-        sys.exit(1)
+    # Publishing to the original upstream infrastructure is disabled below.
+    # It is kept only as a reference for a fork-specific publisher.
+    #
+    # # Push release in static.ppom.me
+    # run_command(["dxfl", "deploy", "static.ppom.me", "./local/static/"])
+    #
+    # # Create release in framagit
+    # cmd = run_command(
+    #     ["rbw", "get", "framagit.org", "token"], capture_output=True, text=True
+    # )
+    # token = cmd.stdout.strip()
+    # if token == "":
+    #     print("Could not retrieve token")
+    #     sys.exit(1)
+    #
+    # # Make user edit the description
+    # tmpdir = tempfile.TemporaryDirectory()
+    # desc_path = tmpdir.name + "/description.md"
+    # with open(desc_path, "w+") as desc_file:
+    #     desc_file.write("\n\n".join(instructions))
+    # run_command(["vi", desc_path])
+    #
+    # with open(desc_path) as desc_file:
+    #     description = desc_file.read().strip()
+    #
+    # if description == "":
+    #     print()
+    #     print("User deleted emptied description, exiting.")
+    #     sys.exit(1)
+    #
+    # # Construct JSON payload
+    # files = [os.path.basename(file) for file in all_files]
+    # data = {
+    #     "tag_name": tag,
+    #     "description": description,
+    #     "assets": {
+    #         "links": [
+    #             {
+    #                 "url": "https://"
+    #                 + f"static.ppom.me/reaction/releases/{tag}/{os.path.basename(file)}".replace(
+    #                     "//", "/"
+    #                 ),
+    #                 "name": file,
+    #                 "link_type": "other" if file.endswith(".minisig") else "package",
+    #             }
+    #             for file in files
+    #         ]
+    #     },
+    # }
+    #
+    # body = json.dumps(data)
+    # print(body)
+    #
+    # # Send POST request
+    # headers = {
+    #     "Host": "framagit.org",
+    #     "Content-Type": "application/json",
+    #     "PRIVATE-TOKEN": token,
+    # }
+    #
+    # conn = http.client.HTTPSConnection("framagit.org")
+    # conn.request("POST", "/api/v4/projects/90566/releases", body=body, headers=headers)
+    # response = conn.getresponse()
+    # body = json.loads(response.read())
+    #
+    # if response.status != 201:
+    #     print(
+    #         f"sending message failed: status: {response.status}, reason: {response.reason}, message: {body.message}"
+    #     )
+    #     sys.exit(1)
 
 
 main()
