@@ -8,54 +8,46 @@ A common usage is to scan ssh and webserver logs, and to ban hosts that cause mu
 
 This repository is a fork of [reaction](https://framagit.org/ppom/reaction), maintained independently as the 3.0.0 series. Prebuilt multi-architecture images are published on Docker Hub as [`moechs/reaction`](https://hub.docker.com/r/moechs/reaction); source and issue tracking are on [GitHub](https://github.com/moechs/reaction).
 
-Two input plugins are added on top of the upstream code:
+This fork adds two input plugins:
 
 - `reaction-plugin-container`: feeds stdout/stderr from running containers into reaction streams via the Docker Engine API.
 - `reaction-plugin-syslog`: receives syslog messages over UDP or TCP and feeds them into reaction streams.
 
-The daemon runtime keeps filter state, database writes and action scheduling in dedicated owner tasks. Configuration files load without a version field or schema migration; configuration directories apply filename-ordered replacement for named objects; see [`docs/RUNTIME_CONTRACT.md`](docs/RUNTIME_CONTRACT.md).
+The daemon runtime is organized around explicit ownership boundaries: each filter's state is owned by a single task, database writes are serialized by one persistence actor, and delayed actions are admitted through a central scheduler. This removes lock-holding across asynchronous writes, makes time-dependent behavior deterministically testable with injected clocks and timers, and gives persistence failures stable diagnostic events. Configuration directories apply filename-ordered replacement for named objects, so environment-specific overrides can live in separate files; see [`docs/RUNTIME_CONTRACT.md`](docs/RUNTIME_CONTRACT.md).
 
 🚧 This program hasn't received external security audit yet. However, it already works well on many servers 🚧
 
-## For AI agents and contributors
+## Installation
 
-Before starting any work in this repository, read [`AGENTS.md`](AGENTS.md). It is the authoritative source for repository-specific contracts and the contributor/AI specification: architecture boundaries, development checks, tests, documentation rules and Git commit conventions. Stable runtime contracts are documented in [`docs/RUNTIME_CONTRACT.md`](docs/RUNTIME_CONTRACT.md); [`ARCHITECTURE.md`](ARCHITECTURE.md) is a codebase tour and does not override `AGENTS.md`.
+### Container image
 
-## Rationale
+Prebuilt multi-architecture images are available on Docker Hub as [`moechs/reaction`](https://hub.docker.com/r/moechs/reaction). See [`docker-compose.example.yml`](./docker-compose.example.yml) for a deployment example.
 
-I was using the honorable fail2ban since quite a long time, but I was a bit frustrated by its CPU consumption
-and all its heavy default configuration.
+Firewall plugins require host networking and `CAP_NET_ADMIN`. Plugins running inside containers must set `systemd: false` because `run0` is unavailable.
 
-In my view, a security-oriented program should be simple to configure
-and an always-running daemon should be implemented in a fast*er* language.
+### From source
 
-reaction does not have all the features of the honorable fail2ban, but it's more than 10x faster and has more manageable configuration.
+The Rust toolchain is pinned in `rust-toolchain.toml`; `rustup` is the recommended way to install it.
 
-[📽️ quick french name explanation 😉](https://u.ppom.me/reaction.webm)
+```shell
+make
+make install
+make install_systemd
+```
 
-[🇬🇧 in-depth blog article](https://blog.ppom.me/en-reaction)
-/ [🇫🇷 french version](https://blog.ppom.me/fr-reaction)
-
-## Rust implementation
-
-reaction 3.x is the current Rust implementation of reaction, descended from the v2.x Rust rewrite.
-The original Go implementation, v1.x, is deprecated.
-
-See https://blog.ppom.me/en-reaction-v2.
+See the [`Makefile`](./Makefile) for details.
 
 ## Configuration
 
-YAML and [JSONnet](https://jsonnet.org/) (more powerful) are supported.
-both are extensions of JSON, so JSON is transitively supported.
+YAML and [JSONnet](https://jsonnet.org/) are supported; both are extensions of JSON, so JSON is supported as well.
 
-- See the [wiki](https://reaction.ppom.me/intro/) for configuration reference, multiple examples, security recommendations and FAQ.
-- See [server.jsonnet](https://reaction.ppom.me/examples/configurations/ppom/server-jsonnet/) for a real-world configuration
-- See [reaction.service](./config/reaction.service) for a systemd service file
-- This minimal example (ipv4 only) shows what's needed to prevent brute force attacks on an ssh server (please read at least the [Security](https://reaction.ppom.me/good-practices/security/) part of the wiki before starting 🆙):
+Configuration files are loaded from `/etc/reaction` by default. See [`config/example.yml`](./config/example.yml), [`config/example.jsonnet`](./config/example.jsonnet) and [`config/README.md`](./config/README.md) for format notes and examples. The [project wiki](https://reaction.ppom.me/intro/) covers configuration concepts; fork-specific runtime behavior is documented in [`docs/RUNTIME_CONTRACT.md`](docs/RUNTIME_CONTRACT.md).
+
+This minimal example (ipv4 only) shows what's needed to prevent brute force attacks on an ssh server:
 
 <details open>
 
-<summary><code>/etc/reaction.yml</code></summary>
+<summary><code>/etc/reaction/ssh.yml</code></summary>
 
 ```yaml
 patterns:
@@ -97,7 +89,7 @@ streams:
 
 <details>
 
-<summary><code>/etc/reaction.jsonnet</code></summary>
+<summary><code>/etc/reaction/ssh.jsonnet</code></summary>
 
 ```jsonnet
 local banFor(time) = {
@@ -150,9 +142,7 @@ local banFor(time) = {
 
 </details>
 
-> It is recommended to setup reaction with [`nftables`](https://reaction.ppom.me/examples/actions/nftables/)
-> or [`ipset` + `iptables`](https://reaction.ppom.me/examples/actions/ipset/), which are much more performant
-> solutions than `iptables` alone.
+> For better performance, set up [`nftables`](https://reaction.ppom.me/examples/actions/nftables/) or [`ipset` + `iptables`](https://reaction.ppom.me/examples/actions/ipset/) instead of plain `iptables`.
 
 ### Database
 
@@ -170,57 +160,33 @@ The embedded database defaults to `/var/lib/reaction` and can be relocated with 
 - `reaction test-config` shows the loaded configuration
 - `reaction help` for full usage.
 
-### old binaries
+## Project documentation
 
-`ip46tables` and `nft46` binaries are no longer part of reaction. If you really need them, see
-[the last commit that included them](https://framagit.org/ppom/reaction/-/tree/b7d997ca5e9a69c8572bb2ec9d27d0eb03b3cb9f/helpers_c).
-
-## Wiki
-
-You'll find more ressources, service configurations, etc. on [the wiki](https://reaction.ppom.me)!
-
-We recommend that you read the ***Good Practices*** chapters before starting.
-
-## Installation
-
-[![Packaging status](https://repology.org/badge/vertical-allrepos/reaction-fail2ban.svg)](https://repology.org/project/reaction-fail2ban/versions)
-
-### Binaries
-
-Executables and .deb packages are provided [in the releases page](https://framagit.org/ppom/reaction/-/releases/), for x86-64 linux.
-
-Signature verification and installation instructions are provided in the releases page.
-
-> The provided binaries are compiled by running `nix-shell release.py` on a machine with nix and docker installed.
->
-> **Help wanted!**
-> If you kwow how to cross-build Rust for different architectures, please get in touch! People would love to have more prebuilt binaries.
-
-### NixOS
-
-reaction has a dedicated [NixOS module](https://search.nixos.org/options?channel=26.05&query=services.reaction).
-
-### Compilation
-
-The Rust toolchain is pinned in `rust-toolchain.toml`; `rustup` is the recommended way to install it.
-```shell
-$ make
-```
-Don't hesitate to take a look at the `Makefile` to understand what's happening!
-
-### Installation
-
-To install the binaries
-```shell
-make install
-```
-
-To install the systemd file as well
-```shell
-make install_systemd
-```
+- [`AGENTS.md`](AGENTS.md) — authoritative contributor and AI specification: architecture boundaries, development checks, tests, documentation rules and Git conventions.
+- [`docs/RUNTIME_CONTRACT.md`](docs/RUNTIME_CONTRACT.md) — stable runtime and configuration contracts.
+- [`ARCHITECTURE.md`](ARCHITECTURE.md) — codebase tour; does not override `AGENTS.md`.
+- [`CHANGELOG.md`](CHANGELOG.md) — release history.
 
 ## Contributing
+
+Contributions are welcome. For any substantial feature, please open an issue in [the GitHub repository](https://github.com/moechs/reaction/issues) first. Read [`ARCHITECTURE.md`](ARCHITECTURE.md) before making changes.
+
+## Origin and license
+
+reaction was originally created by [ppom](https://framagit.org/ppom/reaction). This fork is distributed under the [GNU Affero General Public License v3.0](LICENSE); the original copyright notice (`Copyright (C) 2023 ppom`) and the full license text are preserved in `LICENSE`.
+
+Historical and community resources from the original project:
+
+- [Rationale](https://framagit.org/ppom/reaction#rationale), [introduction](https://blog.ppom.me/en-reaction) and [v2 article](https://blog.ppom.me/en-reaction-v2)
+- [Documentation wiki](https://reaction.ppom.me) and [NixOS module](https://search.nixos.org/options?channel=26.05&query=services.reaction)
+- [Release binaries](https://framagit.org/ppom/reaction/-/releases) (x86-64) and [packaging status](https://repology.org/project/reaction-fail2ban/versions)
+- Community: [Matrix rooms](https://matrix.to/#/#reaction-users-en:club1.fr), `reaction` at `ppom.me`, [Fediverse](https://rivals.space/@reaction)
+- [Legacy `ip46tables`/`nft46` helpers](https://framagit.org/ppom/reaction/-/tree/b7d997ca5e9a69c8572bb2ec9d27d0eb03b3cb9f/helpers_c)
+- Funding: [NGI0 Core / NLnet](https://nlnet.nl/core) (2025–2026); see the [original README](https://framagit.org/ppom/reaction#funding)
+
+![NLnet logo](logo/nlnet.svg)
+
+### Contribution principles
 
 > We, as participants in the open source ecosystem, are ethically responsible for the software
 > and hardware we help create - as it can be used to perpetuate inequalities or help empower
@@ -228,50 +194,3 @@ make install_systemd
 > racism, ableism, homophobia, colonialism, fascism, surveillance, and oppressive control.
 
 - [NGI's Diversity and Inclusion Guide](https://nlnet.nl/NGI0/bestpractices/DiversityAndInclusionGuide-v4.pdf)
-
-I'll do my best to maintain a safe contribution place, as free as possible from discrimination and elitism.
-
-### Ideas
-
-Please take a look at [issues which have the "Opinion Welcome 👀" label](https://framagit.org/ppom/reaction/-/work_items?state=opened&label_name[]=Opinion%20Welcome%20%F0%9F%91%80)!
-*Your opinion is welcome.*
-
-New ideas are welcome in the issues.
-
-### Code
-
-Contributions are welcome.
-
-For any substantial feature, please file an issue first, to be assured that we agree on the feature, and to avoid unnecessary work.
-
-I recommend reading [`ARCHITECTURE.md`](ARCHITECTURE.md) first. This is a quick tour of the codebase, which should save time to new contributors.
-
-You can also join this Matrix development room: [#reaction-dev-en:club1.fr](https://matrix.to/#/#reaction-dev-en:club1.fr).
-French version: [#reaction-dev-fr:club1.fr](https://matrix.to/#/#reaction-dev-fr:club1.fr).
-
-## Help
-
-For this fork, open an issue in [the GitHub repository](https://github.com/moechs/reaction/issues). The following upstream channels are described for reference.
-
-You can ask for help in the issues or in this Matrix room: [#reaction-users-en:club1.fr](https://matrix.to/#/#reaction-users-en:club1.fr).
-French version: [#reaction-users-fr:club1.fr](https://matrix.to/#/#reaction-users-fr:club1.fr).
-You can alternatively send a mail: `reaction` on domain `ppom.me`.
-
-There is also a [Fediverse account](https://rivals.space/@reaction) you can follow.
-Don't hesitate to boost its posts to help people discover reaction!
-
-## Funding
-
-The following describes the upstream project and its funding; it does not apply to this fork.
-
-This project was funded in 2025-2026 through the [NGI0 Core](https://nlnet.nl/core) Fund, a fund established by [NLnet](https://nlnet.nl) with financial support from the European Commission's [Next Generation Internet](https://ngi.eu) program.
-
-![NLnet logo](logo/nlnet.svg)
-
----
-
-This is once again a free time project, so I'm not working on schedule.
-However, if you're willing to fund the project, I can priorise and plan paid work.
-This includes features, documentation and specific JSONnet configurations.
-
-Send an email to `reaction` on domain `ppom.me` to get in touch.

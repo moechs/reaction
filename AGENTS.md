@@ -51,7 +51,7 @@ Repository features:
 - Keep builds reproducible with `--locked`.
 - `n_nodes_simultaneous_startup` is ignored because of an upstream QUIC connection race.
 - Inherited configuration and CLI documentation lives upstream; this file documents only repository-specific contracts.
-- `README.md` is upstream-facing. Preserve upstream project information (Rationale, Help, Funding and upstream links) when editing it; add fork-specific notes without removing upstream content.
+- `README.md` presents this fork first. Preserve upstream attribution, the AGPL license and the upstream copyright statement; upstream background and community material may be condensed or moved to a clearly marked section, but must not be presented as this fork's own or used to direct users to upstream downloads.
 
 ## Development and contribution rules
 

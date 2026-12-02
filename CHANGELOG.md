@@ -2,7 +2,7 @@
 
 ## v3.0.0
 
-- Refactor the internal daemon runtime around `FilterStateOwner`, `PersistenceActor` and `ActionScheduler`.
+- Restructure the daemon runtime around single-owner filter state, serialized persistence and a central action scheduler, making concurrency explicit, time-dependent behavior deterministically testable, and persistence failures observable through stable diagnostic events.
 - Preserve the CLI, client protocol, plugin lifecycle and database tree names. Configuration files load without a version field or migration.
 - Configuration directories now apply filename-ordered replacement for named plugin, pattern and stream objects instead of recursively merging them.
 - Cancel pending scheduled actions on `flush` and shutdown while preserving `onexit` semantics.
