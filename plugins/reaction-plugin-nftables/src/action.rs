@@ -250,7 +250,7 @@ impl Set {
                     'a,
                 > {
                     family,
-                    table: table.to_owned(),
+                    table: table.clone(),
                     name: Cow::Owned(set.to_owned()),
                     set_type: SetTypeValue::Single(match &version {
                         Version::IPv4 => SetType::Ipv4Addr,
@@ -263,14 +263,14 @@ impl Set {
                         }
                         flags
                     }),
-                    timeout: self.timeout.clone(),
+                    timeout: self.timeout,
                     ..Default::default()
                 })));
                 // Add set rule in the chains
                 for hook in &self.hooks {
                     batch.add(NfListObject::Rule(Rule {
                         family,
-                        table: table.to_owned(),
+                        table: table.clone(),
                         chain: Cow::from(hook.to_string()),
                         expr: Cow::Owned(vec![
                             // If source address in set
@@ -394,7 +394,9 @@ impl Action {
         let ip = exec.match_.remove(self.ip_index);
         // select set
         let set = match (&self.sets.ipv4, &self.sets.ipv6) {
-            (None, None) => return Err(format!("action is neither IPv4 nor IPv6, this is a bug!")),
+            (None, None) => {
+                return Err("action is neither IPv4 nor IPv6, this is a bug!".to_string());
+            }
             (None, Some(set)) => set,
             (Some(set), None) => set,
             (Some(set4), Some(set6)) => {
@@ -415,7 +417,7 @@ impl Action {
                 None => Cow::from(vec![Expression::String(Cow::from(ip.clone()))]),
 
                 // IP has a range, we must split it ourselves
-                Some((ip, prefix)) => match u32::from_str_radix(prefix, 10) {
+                Some((ip, prefix)) => match prefix.parse::<u32>() {
                     Ok(len) => {
                         Cow::from(vec![Expression::Named(NamedExpression::Prefix(Prefix {
                             addr: Box::new(Expression::String(ip.into())),

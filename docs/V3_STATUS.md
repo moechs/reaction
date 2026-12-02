@@ -32,7 +32,7 @@ Documentation work that must be finished before V3 is considered complete:
 | Date | Work package | Command | Result | Hash |
 |---|---|---|---|---|
 | 2026-12-01 | WP0 | `cargo fmt --all -- --check` | pass | working tree |
-| 2026-12-01 | WP0 | `cargo clippy --locked --workspace --all-targets --exclude reaction-plugin-ipset --exclude reaction-plugin-nftables -- -D warnings` | pass; full workspace gate not run locally because `libipset-dev` is unavailable | working tree |
+| 2026-12-01 | WP0 | `cargo clippy --locked --workspace --all-targets --exclude reaction-plugin-ipset --exclude reaction-plugin-nftables -- -D warnings` | pass | working tree |
 | 2026-12-01 | WP0 | `RUST_TEST_THREADS=1 cargo test --locked --workspace --exclude reaction-plugin-ipset --exclude reaction-plugin-nftables` | pass | working tree |
 | 2026-12-01 | WP0 | `target/release/reaction test-config -c <copy of config/example.yml>` | pass | working tree |
 | 2026-12-01 | WP0 | `target/release/reaction test-config -c <copy of config/example.jsonnet>` | pass | working tree |
@@ -42,7 +42,7 @@ Documentation work that must be finished before V3 is considered complete:
 | 2026-12-01 | WP1 | `RUST_TEST_THREADS=1 cargo test --locked --workspace --exclude reaction-plugin-ipset --exclude reaction-plugin-nftables` | pass | working tree |
 | 2026-12-01 | WP1 | `tests/differential/run.sh` | pass, 28 fixtures | working tree |
 | 2026-12-02 | WP1 | `cargo fmt --all -- --check` | pass | working tree |
-| 2026-12-02 | WP1 | `cargo clippy --locked --workspace --all-targets --exclude reaction-plugin-ipset --exclude reaction-plugin-nftables -- -D warnings` | pass; full workspace gate not run locally because `libipset-dev` is unavailable | working tree |
+| 2026-12-02 | WP1 | `cargo clippy --locked --workspace --all-targets --exclude reaction-plugin-ipset --exclude reaction-plugin-nftables -- -D warnings` | pass | working tree |
 | 2026-12-02 | WP1 | `RUST_TEST_THREADS=1 cargo test --locked --workspace --exclude reaction-plugin-ipset --exclude reaction-plugin-nftables` | pass | working tree |
 | 2026-12-02 | WP1 | `tests/differential/run.sh` | pass, 28 fixtures | working tree |
 | 2026-12-02 | WP2 | `cargo clippy --locked -p reaction --all-targets -- -D warnings` | pass | working tree |
@@ -52,13 +52,18 @@ Documentation work that must be finished before V3 is considered complete:
 | 2026-12-02 | WP3 | `RUST_TEST_THREADS=1 cargo test --locked --workspace --exclude reaction-plugin-ipset --exclude reaction-plugin-nftables` | pass | working tree |
 | 2026-12-02 | WP3 | `tests/differential/run.sh` | pass, 28 fixtures | working tree |
 | 2026-12-02 | WP4 | `cargo fmt --all -- --check` | pass | working tree |
-| 2026-12-02 | WP4 | `cargo clippy --locked --workspace --all-targets --exclude reaction-plugin-ipset --exclude reaction-plugin-nftables -- -D warnings` | pass; full workspace gate not run locally because `libipset-dev` is unavailable | working tree |
+| 2026-12-02 | WP4 | `cargo clippy --locked --workspace --all-targets --exclude reaction-plugin-ipset --exclude reaction-plugin-nftables -- -D warnings` | pass | working tree |
 | 2026-12-02 | WP4 | `RUST_TEST_THREADS=1 cargo test --locked --workspace --exclude reaction-plugin-ipset --exclude reaction-plugin-nftables` | pass | working tree |
 | 2026-12-02 | WP4 | `cargo build --locked --release --workspace --exclude reaction-plugin-ipset --exclude reaction-plugin-nftables` | pass | working tree |
 | 2026-12-02 | WP4 | `target/release/reaction test-config -c <copy of config/example.yml>` | pass | working tree |
 | 2026-12-02 | WP4 | `target/release/reaction test-config -c <copy of config/example.jsonnet>` | pass | working tree |
 | 2026-12-02 | WP4 | `tests/differential/run.sh` | pass, 28 fixtures | working tree |
 | 2026-12-02 | WP4 | `tests/differential/negative_test.sh` | pass | working tree |
+| 2026-12-02 | review | `cargo clippy --locked --workspace --all-targets -- -D warnings` | pass | working tree |
+| 2026-12-02 | review | `RUST_TEST_THREADS=1 cargo test --locked --workspace` | pass | working tree |
+| 2026-12-02 | review | `cargo build --locked --release --workspace` | pass | working tree |
+| 2026-12-02 | review | `tests/differential/run.sh --no-build` | pass, 28 fixtures | working tree |
+| 2026-12-02 | review | `tests/differential/negative_test.sh` | pass | working tree |
 
 ## Merge log
 

@@ -300,10 +300,8 @@ impl Drop for Cleanup {
             eprintln!("iptables cleanup...");
 
             let wait = |handles: Vec<std::io::Result<Child>>| {
-                for handle in handles {
-                    if let Ok(mut handle) = handle {
-                        let _ = handle.wait();
-                    }
+                for mut handle in handles.into_iter().flatten() {
+                    let _ = handle.wait();
                 }
             };
 

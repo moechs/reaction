@@ -341,7 +341,9 @@ impl Action {
         let ip = exec.match_.remove(self.ip_index);
         // select set
         let set = match (&self.sets.ipv4, &self.sets.ipv6) {
-            (None, None) => return Err(format!("action is neither IPv4 nor IPv6, this is a bug!")),
+            (None, None) => {
+                return Err("action is neither IPv4 nor IPv6, this is a bug!".to_string());
+            }
             (None, Some(set)) => set,
             (Some(set), None) => set,
             (Some(set4), Some(set6)) => {

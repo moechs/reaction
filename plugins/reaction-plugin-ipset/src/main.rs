@@ -78,7 +78,7 @@ impl PluginInfo for Plugin {
             options.set_ip_index(patterns).map_err(|_|
                 format!(
                     "No pattern with name {} in filter {stream_name}.{filter_name}. Try setting the option `pattern` to your pattern name of type 'ip'",
-                    &options.pattern
+                    options.pattern
                 )
         )?;
 

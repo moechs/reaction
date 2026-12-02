@@ -21,7 +21,7 @@ impl Default for NftClient {
         let (tx, mut rx) = mpsc::channel(10);
 
         thread::spawn(move || {
-            let mut conn = Nftables::new();
+            let mut conn = Nftables::default();
             conn.set_output_json();
 
             while let Some(NftCommand { json, ret }) = rx.blocking_recv() {
@@ -49,7 +49,7 @@ impl NftClient {
         // convert JSON to CString
         let mut json = serde_json::to_vec(&batch.to_nftables())
             .map_err(|err| format!("couldn't build json to send to nftables: {err}"))?;
-        json.push('\0' as u8);
+        json.push(b'\0');
         let json = CString::from_vec_with_nul(json)
             .map_err(|err| format!("invalid json with null char: {err}"))?;
 
@@ -63,7 +63,7 @@ impl NftClient {
 
         // Wait for result
         rx.await
-            .map_err(|_| format!("nftables thread has quit, no response for command"))?
+            .map_err(|_| "nftables thread has quit, no response for command".to_string())?
     }
 }
 
