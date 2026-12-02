@@ -9,6 +9,7 @@ The plugin supports nftables only. Traditional iptables and iptables-legacy are 
 - Host networking and `CAP_NET_ADMIN` when running in a container.
 - `systemd: false` in plugin configuration when running in a container.
 - `iptables` and `ip6tables`, when installed, must use the `nf_tables` backend.
+- nftables 1.0.6 or newer, including the version shipped by Debian Bookworm. The plugin does not use the `destroy` command introduced in 1.0.7.
 - At least one `type: hostfw` action in the configuration; reaction passes top-level plugin options only when the plugin is referenced by an action.
 
 ## Container deployment
@@ -80,7 +81,7 @@ streams:
 | `table.family` | `inet` | Only supported value. |
 | `table.name` | `hostfw` | Table owned by the plugin. |
 | `fail_open` | `delete_table` | `delete_table` or `keep`; applies when post-apply verification finds a real mismatch. `delete_table` attempts cleanup and reports any failure. Verification read errors keep the table. |
-| `force_overwrite` | `false` | Replace an existing managed table. When false, a compatible existing table is adopted without rewriting its rules; file-backed sets are synchronized at startup. An incompatible table is a startup error. |
+| `force_overwrite` | `false` | Replace an existing managed table with `delete table`. When false, a compatible existing table is adopted without rewriting its rules; file-backed sets are synchronized at startup. An incompatible table is a startup error. |
 | `cleanup_on_close` | `true` | Delete the managed table, including an adopted table, on shutdown. |
 | `validation.invalid_line_policy` | `skip` | `skip` or `reject` for invalid list lines. |
 | `validation.dangerous_entry_policy` | `skip` | `skip` or `reject` for `/0` entries. |
@@ -130,7 +131,7 @@ Parsing and interval merging are `O(n log n)` in the number of entries; renderin
 
 ## Runtime behavior
 
-At startup the plugin checks the nftables backend and parses initial list files. If the managed table already exists and `force_overwrite` is false, the plugin adopts it without rewriting its rules. It checks that the declared sets, configured rule statements and configured `policy drop` are present, then synchronizes file-backed sets from the current list files. This is a presence check, not a full semantic diff of the ruleset. An incompatible existing table aborts startup with an error asking for `force_overwrite: true`. When the table is absent, or when `force_overwrite` is true, the plugin renders the table, sets, ruleset and initial elements, dry-runs the complete script, applies it as one nftables batch and verifies the result. A failed dry-run or apply aborts reaction startup. A confirmed post-apply mismatch attempts `fail_open: delete_table` cleanup, reports any cleanup failure, and aborts startup. If nftables state cannot be read during verification, the table is kept and startup aborts without fail-open cleanup.
+At startup the plugin checks the nftables backend and parses initial list files. If the managed table already exists and `force_overwrite` is false, the plugin adopts it without rewriting its rules. It checks that the declared sets, configured rule statements and configured `policy drop` are present, then synchronizes file-backed sets from the current list files. This is a presence check, not a full semantic diff of the ruleset. An incompatible existing table aborts startup with an error asking for `force_overwrite: true`. When the table is absent, or when `force_overwrite` is true, the plugin renders the table, sets, ruleset and initial elements, dry-runs the complete script, applies it as one nftables batch and verifies the result. An existing table is removed with `delete table` inside the same batch when it is being replaced. A failed dry-run or apply aborts reaction startup. A confirmed post-apply mismatch attempts `fail_open: delete_table` cleanup, reports any cleanup failure, and aborts startup. If nftables state cannot be read during verification, the table is kept and startup aborts without fail-open cleanup.
 
 Large lists are normalized in memory and rendered as chunked `add element` statements inside the same batch as the table and ruleset. Rendering and reloads use 1024 elements per statement, keeping command size bounded for lists with tens of thousands of entries. `validation.max_entries` caps merged elements loaded from list files, not dynamic ban entries.
 

@@ -3,7 +3,7 @@ pub(crate) mod render;
 
 use std::{fmt, sync::Arc};
 
-use crate::list::IpEntry;
+use crate::{config::TableFamily, list::IpEntry};
 
 pub use nftables::NftablesBackend;
 pub use render::RenderedRuleset;
@@ -39,7 +39,7 @@ impl std::error::Error for VerifyError {}
 
 pub trait Backend: Send + Sync {
     fn preflight(&self) -> Result<BackendInfo, String>;
-    fn table_exists(&self, rendered: &RenderedRuleset) -> Result<bool, String>;
+    fn table_exists(&self, family: TableFamily, name: &str) -> Result<bool, String>;
     fn validate(&self, rendered: &RenderedRuleset) -> Result<(), String>;
     fn apply(&self, rendered: &RenderedRuleset) -> Result<(), String>;
     fn verify(&self, rendered: &RenderedRuleset) -> Result<(), VerifyError>;
@@ -83,7 +83,7 @@ pub fn default_backend() -> Arc<dyn Backend> {
 pub mod mock {
     use std::sync::{Arc, Mutex};
 
-    use crate::list::IpEntry;
+    use crate::{config::TableFamily, list::IpEntry};
 
     use super::{Backend, BackendInfo, RenderedRuleset, VerifyError};
 
@@ -219,7 +219,7 @@ pub mod mock {
             Ok(self.info.clone())
         }
 
-        fn table_exists(&self, _rendered: &RenderedRuleset) -> Result<bool, String> {
+        fn table_exists(&self, _family: TableFamily, _name: &str) -> Result<bool, String> {
             self.record(Call::TableExists, None);
             Ok(self.table_exists)
         }

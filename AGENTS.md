@@ -49,7 +49,7 @@ Repository features:
 
 - Config files use `.yml`, `.yaml`, `.json` or `.jsonnet`. Inside a config directory, top-level files with those extensions are loaded.
 - `reaction-plugin-hostfw` is action-only and nftables-only; it adds no stream, rejects legacy iptables at startup, and does not change `reaction-plugin-nftables`.
-- `reaction-plugin-hostfw` adopts a compatible existing nftables table by default and synchronizes file-backed sets at startup; replacing the table requires explicit `force_overwrite: true`. Verification read errors keep the table, while confirmed mismatches follow `fail_open`. List validation limits are enabled by default and large list loads are chunked. Stable details live in `plugins/reaction-plugin-hostfw/README.md`.
+- `reaction-plugin-hostfw` adopts a compatible existing nftables table by default and synchronizes file-backed sets at startup; replacing the table requires explicit `force_overwrite: true`. Replacement and cleanup use `delete table`, so nftables 1.0.6 is supported. Verification read errors keep the table, while confirmed mismatches follow `fail_open`. List validation limits are enabled by default and large list loads are chunked. Stable details live in `plugins/reaction-plugin-hostfw/README.md`.
 - Keep builds reproducible with `--locked`.
 - `n_nodes_simultaneous_startup` is ignored because of an upstream QUIC connection race.
 - Inherited configuration and CLI documentation lives upstream; this file documents only repository-specific contracts.

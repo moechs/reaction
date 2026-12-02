@@ -211,14 +211,31 @@ fn rendered_ruleset_declares_both_families_and_injects_ruleset() {
 }
 
 #[test]
-fn force_overwrite_renders_destroy_table() {
+fn replacing_an_existing_table_renders_delete_table() {
     let config = RootOptions::from_values(vec![value(
         r#"{"force_overwrite":true,"sets":{"bans":{}}}"#,
     )])
     .unwrap();
-    let rendered = RenderedRuleset::render(&config, &BTreeMap::new()).unwrap();
+    let rendered =
+        RenderedRuleset::render_with_replacement(&config, &BTreeMap::new(), true).unwrap();
 
-    assert!(rendered.script.starts_with("destroy table inet hostfw;\n"));
+    assert!(rendered.script.starts_with("delete table inet hostfw;\n"));
+    assert!(!rendered.script.contains("destroy table"));
+}
+
+#[test]
+fn rendering_never_uses_destroy_table() {
+    let config = RootOptions::from_values(vec![value(
+        r#"{"force_overwrite":true,"sets":{"bans":{}}}"#,
+    )])
+    .unwrap();
+
+    for replace_existing in [false, true] {
+        let rendered =
+            RenderedRuleset::render_with_replacement(&config, &BTreeMap::new(), replace_existing)
+                .unwrap();
+        assert!(!rendered.script.contains("destroy"));
+    }
 }
 
 #[test]
@@ -362,7 +379,27 @@ async fn force_overwrite_replaces_an_existing_table() {
             BackendCall::Verify,
         ]
     );
-    assert!(backend.scripts()[0].starts_with("destroy table inet hostfw;\n"));
+    assert!(backend.scripts()[0].starts_with("delete table inet hostfw;\n"));
+    assert!(!backend.scripts()[0].contains("destroy table"));
+}
+
+#[tokio::test]
+async fn force_overwrite_without_an_existing_table_does_not_delete_a_table() {
+    let backend = Arc::new(MockBackend::default().with_table_exists(false));
+    let mut plugin = HostFw::with_backend(backend.clone());
+    plugin
+        .load_config(
+            vec![],
+            vec![action("null", &["ip"])],
+            vec![value(r#"{"force_overwrite":true,"sets":{"bans":{}}}"#)],
+        )
+        .await
+        .unwrap();
+
+    plugin.start().await.unwrap();
+
+    assert!(backend.scripts()[0].starts_with("add table inet hostfw;\n"));
+    assert!(!backend.scripts()[0].contains("delete table"));
 }
 
 #[tokio::test]
@@ -576,6 +613,45 @@ fn nftables_backend_uses_dry_run_before_apply() {
 }
 
 #[test]
+fn nftables_cleanup_uses_delete_table() {
+    let config = RootOptions::from_values(vec![value(r#"{"sets":{"bans":{}}}"#)]).unwrap();
+    let rendered = RenderedRuleset::render(&config, &BTreeMap::new()).unwrap();
+    let nft = Arc::new(FakeNft::default());
+    let backend = NftablesBackend::with_runners(nft.clone(), Arc::new(FakeCommands::nf_tables()));
+
+    backend.cleanup(&rendered).unwrap();
+
+    assert!(
+        nft.calls()
+            .contains(&("delete table inet hostfw".to_owned(), false))
+    );
+}
+
+#[test]
+fn nftables_cleanup_ignores_an_already_missing_table() {
+    let config = RootOptions::from_values(vec![value(r#"{"sets":{"bans":{}}}"#)]).unwrap();
+    let rendered = RenderedRuleset::render(&config, &BTreeMap::new()).unwrap();
+    let nft = Arc::new(
+        FakeNft::default().with_delete_error("Could not delete table: No such file or directory"),
+    );
+    let backend = NftablesBackend::with_runners(nft, Arc::new(FakeCommands::nf_tables()));
+
+    backend.cleanup(&rendered).unwrap();
+}
+
+#[test]
+fn nftables_cleanup_reports_other_delete_errors() {
+    let config = RootOptions::from_values(vec![value(r#"{"sets":{"bans":{}}}"#)]).unwrap();
+    let rendered = RenderedRuleset::render(&config, &BTreeMap::new()).unwrap();
+    let nft = Arc::new(FakeNft::default().with_delete_error("permission denied"));
+    let backend = NftablesBackend::with_runners(nft, Arc::new(FakeCommands::nf_tables()));
+
+    let error = backend.cleanup(&rendered).unwrap_err();
+
+    assert!(error.contains("permission denied"));
+}
+
+#[test]
 fn nftables_preflight_accepts_nf_tables_and_reports_legacy_iptables() {
     let nft = Arc::new(FakeNft::default());
     let backend = NftablesBackend::with_runners(nft.clone(), Arc::new(FakeCommands::nf_tables()));
@@ -641,6 +717,7 @@ struct FakeNft {
     preflight_failure: bool,
     table_output: String,
     set_output: String,
+    delete_error: Option<String>,
 }
 
 impl Default for FakeNft {
@@ -653,6 +730,7 @@ impl Default for FakeNft {
             set_output:
                 "table inet hostfw { set bans4 { elements = { 192.0.2.1 } } set bans6 { } }"
                     .to_owned(),
+            delete_error: None,
         }
     }
 }
@@ -670,6 +748,11 @@ impl FakeNft {
 
     fn with_set_output(mut self, output: impl Into<String>) -> Self {
         self.set_output = output.into();
+        self
+    }
+
+    fn with_delete_error(mut self, error: impl Into<String>) -> Self {
+        self.delete_error = Some(error.into());
         self
     }
 
@@ -701,8 +784,11 @@ impl NftRunner for FakeNft {
         if script.starts_with("list set ") {
             return Ok(self.set_output.clone());
         }
-        if script == "destroy table inet hostfw" {
-            return Ok(String::new());
+        if script.starts_with("delete table ") {
+            return match &self.delete_error {
+                Some(error) => Err(error.clone()),
+                None => Ok(String::new()),
+            };
         }
 
         Ok(String::new())

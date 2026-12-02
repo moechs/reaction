@@ -21,6 +21,14 @@ pub struct RenderedRuleset {
 
 impl RenderedRuleset {
     pub fn render(config: &RootOptions, initial: &InitialElements) -> Result<Self, String> {
+        Self::render_with_replacement(config, initial, false)
+    }
+
+    pub fn render_with_replacement(
+        config: &RootOptions,
+        initial: &InitialElements,
+        replace_existing: bool,
+    ) -> Result<Self, String> {
         let generated = config.validate_base()?;
         let mut declarations = Vec::new();
 
@@ -45,11 +53,7 @@ impl RenderedRuleset {
             + config.ruleset.len()
             + total_entries * 24;
         let mut script = String::with_capacity(capacity);
-        let table_action = if config.force_overwrite {
-            "destroy"
-        } else {
-            "add"
-        };
+        let table_action = if replace_existing { "delete" } else { "add" };
         script.push_str(&format!(
             "{table_action} table {} {};\n",
             family_name(config.table.family),

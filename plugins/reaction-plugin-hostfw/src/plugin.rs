@@ -147,8 +147,12 @@ impl PluginInfo for HostFw {
         }
 
         let loaded = load_initial_sets(&config)?;
-        let rendered = RenderedRuleset::render(&config, &loaded.elements)?;
-        let table_exists = backend.table_exists(&rendered)?;
+        let table_exists = backend.table_exists(config.table.family, &config.table.name)?;
+        let rendered = if config.force_overwrite && table_exists {
+            RenderedRuleset::render_with_replacement(&config, &loaded.elements, true)?
+        } else {
+            RenderedRuleset::render(&config, &loaded.elements)?
+        };
 
         if table_exists && !config.force_overwrite {
             eprintln!(

@@ -14,7 +14,10 @@ use libnftables1_sys::{
     nft_run_cmd_from_buffer,
 };
 
-use crate::{config::strip_nft_comment, list::IpEntry};
+use crate::{
+    config::{TableFamily, strip_nft_comment},
+    list::IpEntry,
+};
 
 use super::{
     Backend, BackendInfo, RenderedRuleset, VerifyError,
@@ -65,16 +68,12 @@ impl Backend for NftablesBackend {
         })
     }
 
-    fn table_exists(&self, rendered: &RenderedRuleset) -> Result<bool, String> {
+    fn table_exists(&self, family: TableFamily, name: &str) -> Result<bool, String> {
         let output = self
             .nft
             .run("list tables", false)
             .map_err(|error| format!("cannot list nftables tables: {error}"))?;
-        let prefix = format!(
-            "table {} {}",
-            family_name(rendered.family),
-            rendered.table_name
-        );
+        let prefix = format!("table {} {}", family_name(family), name);
         Ok(output.lines().any(|line| {
             let line = line.trim().trim_end_matches(';').trim();
             line == prefix
@@ -158,16 +157,16 @@ impl Backend for NftablesBackend {
     }
 
     fn cleanup(&self, rendered: &RenderedRuleset) -> Result<(), String> {
-        self.nft
-            .run(
-                &format!(
-                    "destroy table {} {}",
-                    family_name(rendered.family),
-                    rendered.table_name
-                ),
-                false,
-            )
-            .map_err(|error| format!("failed to remove table {}: {error}", rendered.table_name))?;
+        let script = format!(
+            "delete table {} {}",
+            family_name(rendered.family),
+            rendered.table_name
+        );
+        if let Err(error) = self.nft.run(&script, false) {
+            ignore_missing_table_error(error).map_err(|error| {
+                format!("failed to remove table {}: {error}", rendered.table_name)
+            })?;
+        }
         Ok(())
     }
 
@@ -508,6 +507,18 @@ fn ipv6_range(address: Ipv6Addr, prefix: u8) -> IpEntry {
 fn ignore_missing_element_error(error: String) -> Result<(), String> {
     let message = error.to_ascii_lowercase();
     if message.contains("does not exist") || message.contains("no such element") {
+        Ok(())
+    } else {
+        Err(error)
+    }
+}
+
+fn ignore_missing_table_error(error: String) -> Result<(), String> {
+    let message = error.to_ascii_lowercase();
+    if message.contains("does not exist")
+        || message.contains("no such file or directory")
+        || message.contains("no such table")
+    {
         Ok(())
     } else {
         Err(error)
