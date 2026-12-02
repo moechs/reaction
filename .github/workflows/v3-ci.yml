@@ -45,3 +45,9 @@ jobs:
 
       - name: Check differential harness rejects changed golden
         run: tests/differential/negative_test.sh
+
+      - name: Check v3 restart and v2 rollback do not replay consumed triggers
+        run: tests/rollback_test.sh
+
+      - name: Check persistence failure events and startup abort
+        run: tests/failure_policy_test.sh

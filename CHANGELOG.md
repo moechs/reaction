@@ -6,6 +6,7 @@
 - Preserve the v2 user contract: configuration, CLI, client protocol, plugin lifecycle and database tree names are unchanged.
 - Add a B01–B30 differential suite that compares the current build with the v2 baseline, plus migration, rollback, tombstone and failure-event tests.
 - Cancel pending scheduled actions on `flush` and shutdown while preserving `onexit` semantics.
+- Add rollback and failure-event integration checks against real v2 database fixtures.
 
 ## v2.8.4
 

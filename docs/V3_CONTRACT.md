@@ -338,7 +338,7 @@ Acceptance:
 - Interrupted migration resumes without missing or duplicate records and without replay.
 - v3 does not replay consumed triggers after restart.
 - v2 does not replay consumed triggers after rollback.
-- Failure-injection fixtures assert the exact events in section 7 and the v2 command results or exit codes.
+- Failure-injection tests assert the exact events in section 7 and the v2 command results or exit codes.
 - v2 can read the database written by v3.
 
 ### WP3 — Action scheduling and concurrency

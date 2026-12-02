@@ -13,7 +13,7 @@
 - WP2 result: `PersistenceActor` owns database handles, serializes tree writes, performs idempotent trigger migration and records write/rotate failures; `rotate` keeps enqueue semantics.
 - WP3 result: `ActionScheduler` owns timer registration and action admission; command/plugin actions are executed through the scheduler with explicit shutdown-token ownership; plugin streams drain in-flight lines during shutdown.
 - WP4 result: root documentation matches the implemented architecture, example configurations are unchanged, and the full regression and documentation gates pass.
-- Global review result: passed; scheduler/owner time injection, flush timer cancellation, migration/rollback/tombstone tests and failure-event tests are in place, with B01–B30 differential coverage.
+- Global review result: passed; scheduler/owner time injection, flush timer cancellation, migration/rollback/tombstone tests and failure-event tests are in place, with B01–B30 differential coverage plus real restart and rollback integration checks.
 - Differential harness: `tests/differential/run.sh`, `tests/differential/negative_test.sh` and B01–B30 fixtures under `tests/differential/fixtures/`.
 - CI gate: `.github/workflows/v3-ci.yml`.
 
@@ -77,6 +77,8 @@ Documentation work that must be finished before V3 is considered complete:
 | 2026-12-02 | publish readiness | `cargo build --locked --release --workspace` | pass | working tree |
 | 2026-12-02 | publish readiness | `tests/differential/run.sh` | pass, 30 fixtures | working tree |
 | 2026-12-02 | publish readiness | `tests/differential/negative_test.sh` | pass | working tree |
+| 2026-12-02 | publish readiness | `tests/rollback_test.sh` | pass | working tree |
+| 2026-12-02 | publish readiness | `tests/failure_policy_test.sh` | pass | working tree |
 
 ## Merge log
 
