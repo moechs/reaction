@@ -71,6 +71,120 @@ streams:
             cmd: ['echo', 'ban <ip>']  # replace with the local ban action
 ```
 
+### Web service bootstrap example
+
+For a shared web-service setup, start each node with `nodes: []`. An empty list is accepted only for the first load, when `secret_key_cluster_events.txt` does not exist yet. After the startup succeeds, find this node's public key in the reaction console:
+
+```text
+INFO public key of this node for cluster cluster_events: <local-public-key>
+```
+
+Replace `nodes: []` with the public keys and IP addresses of the peer nodes, then restart. The `addresses` entries must be IP addresses with a port, not DNS names.
+
+```yaml
+patterns:
+  ip:
+    type: ip
+
+plugins:
+  cluster:
+    path: /usr/bin/reaction-plugin-cluster
+    systemd: false
+  container:
+    path: /usr/bin/reaction-plugin-container
+    systemd: false
+    options:
+      reconnect_delay: 5s
+      wait_for_runtime: true
+      docker:
+        host: 'unix:///var/run/docker.sock'
+  hostfw:
+    path: /usr/bin/reaction-plugin-hostfw
+    systemd: false
+    options:
+      table:
+        family: inet
+        name: hostfw
+      sets:
+        bans: {}
+      ruleset: |
+        chain input {
+          type filter hook input priority 0; policy accept;
+          ip saddr @bans4 drop
+          ip6 saddr @bans6 drop
+        }
+
+streams:
+  nginx:
+    type: docker
+    options:
+      match:
+        names:
+          - nginx
+      sources:
+        - stdout
+        - stderr
+      since: 1m
+      timestamp: receive
+      max_line_bytes: 65536
+    filters:
+      bad_request:
+        regex:
+          - '"remote_addr": "<ip>".*"status": 40[0-4],'
+          - '"client_ip":"<ip>".*"http_code":403,'
+        retry: 3
+        retryperiod: 1h
+        actions:
+          ban_local:
+            type: hostfw
+            options:
+              op: add
+              set: bans
+          unban_local:
+            after: 24h
+            type: hostfw
+            options:
+              op: delete
+              set: bans
+          to_peers:
+            type: cluster_send
+            options:
+              send: 'ban <ip>'
+              to: cluster_events
+              self: false
+
+  cluster_events:
+    type: cluster
+    options:
+      listen_port: 4160
+      nodes: []
+      # After the first successful start, replace `nodes: []` with the peers:
+      #nodes:
+      #  - public_key: '<peer-a-public-key>'
+      #    addresses:
+      #      - '192.0.2.11:4160'
+      #  - public_key: '<peer-b-public-key>'
+      #    addresses:
+      #      - '192.0.2.12:4160'
+      message_timeout: 30m
+    filters:
+      peer_ban:
+        regex:
+          - '^ban <ip>$'
+        actions:
+          ban_from_peer:
+            type: hostfw
+            options:
+              op: add
+              set: bans
+          unban_from_peer:
+            after: 24h
+            type: hostfw
+            options:
+              op: delete
+              set: bans
+```
+
 Stream options:
 
 | Key | Default | Description |
