@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Fix receive-only cluster nodes so they stay running when no `cluster_send` action is configured.
 - Fix startup failure cleanup so launched plugins are closed or terminated before reaction exits.
 - Fix pattern-scoped `flush` so pending actions for non-matching matches remain scheduled.
 - Fix the daemon exit code so a database task failure exits with status 1 instead of 0.

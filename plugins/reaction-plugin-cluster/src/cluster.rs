@@ -62,6 +62,17 @@ pub async fn cluster_tasks(
         .map(|_| tokioMpsc::channel(1))
         .unzip();
 
+    // A receive-only node has no action task to own these senders. Keep them alive
+    // so connection managers do not interpret the closed channel as "no action left".
+    if actions.is_empty() {
+        let senders = message_action2connection_txs.clone();
+        let shutdown = shutdown.clone();
+        tokio::spawn(async move {
+            shutdown.wait().await;
+            drop(senders);
+        });
+    }
+
     // Spawn action tasks
     while let Some(mut action) = actions.pop() {
         let message_action2connection_txs = message_action2connection_txs.clone();
