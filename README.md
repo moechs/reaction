@@ -148,7 +148,7 @@ local banFor(time) = {
 
 ### Database
 
-The embedded database defaults to `/var/lib/reaction` and can be relocated with the `state_directory` config option. Runtime files such as the client socket and database lock default to `/run/reaction` and can be relocated with `runtime_directory`.
+The embedded database defaults to `/var/lib/reaction` and can be relocated with the `state_directory` config option. Runtime files such as the client socket and database lock default to `/run/reaction` and can be relocated with `runtime_directory`. A database task failure shuts the daemon down with exit code 1.
 
 ### CLI
 

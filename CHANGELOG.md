@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Fix the daemon exit code so a database task failure exits with status 1 instead of 0.
 - Fix the Compose example to run with host networking and `NET_ADMIN`, without the explicit user, capability-drop, no-new-privileges and stop grace period settings.
 
 ## v3.2.1

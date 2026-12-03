@@ -34,6 +34,36 @@ use time::{TimeSource, Timer};
 #[cfg(test)]
 pub use filter::tests;
 
+#[derive(Default)]
+struct DaemonExitState {
+    signal_received: Arc<AtomicBool>,
+    db_failed: Arc<AtomicBool>,
+}
+
+impl DaemonExitState {
+    fn signal_received(&self) -> Arc<AtomicBool> {
+        self.signal_received.clone()
+    }
+
+    fn watch_db_errors(&self, shutdown: ShutdownDelegate, error_rx: treedb::DatabaseErrorReceiver) {
+        handle_db(shutdown, self.db_failed.clone(), error_rx);
+    }
+
+    fn exit_code(&self, daemon_err: bool, stop_ok: bool) -> i32 {
+        if daemon_err || !stop_ok {
+            1
+        } else if self.db_failed.load(Ordering::SeqCst) {
+            error!("quitting because database errored");
+            1
+        } else if !self.signal_received.load(Ordering::SeqCst) {
+            error!("quitting because all streams finished");
+            1
+        } else {
+            0
+        }
+    }
+}
+
 mod action;
 mod filter;
 mod persistence;
@@ -81,12 +111,10 @@ pub async fn daemon(
     // Cancellation Token
     let shutdown = ShutdownController::new();
 
-    // Cancel if DB fails
-    let db_failed = Arc::new(AtomicBool::new(false));
+    let exit_state = DaemonExitState::default();
 
     // Cancel when we receive a quit signal
-    let signal_received = Arc::new(AtomicBool::new(false));
-    if let Err(err) = handle_signals(shutdown.delegate(), signal_received.clone()) {
+    if let Err(err) = handle_signals(shutdown.delegate(), exit_state.signal_received()) {
         error!("{err}");
         return 1;
     }
@@ -101,7 +129,7 @@ pub async fn daemon(
         shutdown.delegate(),
         shutdown.token(),
         &mut config_started,
-        signal_received.clone(),
+        &exit_state,
     )
     .await
     {
@@ -120,17 +148,7 @@ pub async fn daemon(
         stop_ok = config.stop();
     }
 
-    if daemon_err || !stop_ok {
-        1
-    } else if !signal_received.load(Ordering::SeqCst) {
-        error!("quitting because all streams finished");
-        1
-    } else if db_failed.load(Ordering::SeqCst) {
-        error!("quitting because database errored");
-        1
-    } else {
-        0
-    }
+    exit_state.exit_code(daemon_err, stop_ok)
 }
 
 // This part is in a separate function because a lot of its operations are fallible
@@ -143,7 +161,7 @@ async fn daemon_start(
     shutdown_delegate: ShutdownDelegate,
     shutdown: ShutdownToken,
     config_started: &mut bool,
-    db_failed: Arc<AtomicBool>,
+    exit_state: &DaemonExitState,
 ) -> Result<(), Box<dyn Error + Send + Sync>> {
     let mut plugins = Plugins::new(config, shutdown.clone()).await?;
 
@@ -247,7 +265,7 @@ async fn daemon_start(
     });
 
     // Handle if DB fails
-    handle_db(shutdown_delegate, db_failed, db_error_rx);
+    exit_state.watch_db_errors(shutdown_delegate, db_error_rx);
 
     // Open socket and run task
     let socket = Socket::open(socket).await?;
@@ -358,10 +376,7 @@ fn handle_signals(
 
 #[cfg(test)]
 mod db_tests {
-    use std::{
-        sync::{Arc, atomic::AtomicBool},
-        time::Duration,
-    };
+    use std::time::Duration;
 
     use reaction_plugin::shutdown::ShutdownController;
     use tokio::{
@@ -372,21 +387,43 @@ mod db_tests {
     use super::*;
 
     #[tokio::test]
-    async fn db_task_failure_marks_daemon_failed_and_requests_shutdown() {
+    async fn db_task_failure_sets_db_failed_and_preserves_exit_code() {
         let (tx, rx) = oneshot::channel();
         let controller = ShutdownController::new();
-        let delegate = controller.delegate();
-        let failed = Arc::new(AtomicBool::new(false));
+        let exit_state = DaemonExitState::default();
 
-        handle_db(delegate, failed.clone(), rx);
+        exit_state.watch_db_errors(controller.delegate(), rx);
         tx.send(Err("rotate execution failed".into())).unwrap();
         sleep(Duration::from_millis(20)).await;
 
-        assert!(failed.load(Ordering::SeqCst));
+        assert!(exit_state.db_failed.load(Ordering::SeqCst));
+        assert!(!exit_state.signal_received.load(Ordering::SeqCst));
         assert!(
             timeout(Duration::from_millis(20), controller.token().wait())
                 .await
                 .is_ok()
         );
+        assert_eq!(exit_state.exit_code(false, true), 1);
+    }
+
+    #[test]
+    fn database_failure_exit_code_is_one() {
+        let state = DaemonExitState::default();
+
+        state.db_failed.store(true, Ordering::SeqCst);
+        assert_eq!(state.exit_code(false, true), 1);
+
+        state.signal_received.store(true, Ordering::SeqCst);
+        assert_eq!(state.exit_code(false, true), 1);
+
+        state.db_failed.store(false, Ordering::SeqCst);
+        state.signal_received.store(true, Ordering::SeqCst);
+        assert_eq!(state.exit_code(false, true), 0);
+
+        state.signal_received.store(false, Ordering::SeqCst);
+        assert_eq!(state.exit_code(false, true), 1);
+
+        state.signal_received.store(true, Ordering::SeqCst);
+        assert_eq!(state.exit_code(true, true), 1);
     }
 }
