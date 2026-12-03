@@ -120,6 +120,7 @@ impl PluginInfo for Plugin {
     ) -> RemoteResult<(Vec<StreamImpl>, Vec<ActionImpl>)> {
         let mut ret_streams = Vec::with_capacity(streams.len());
         let mut ret_actions = Vec::with_capacity(actions.len());
+        let mut listen_ports = BTreeSet::default();
 
         if !options.iter().all(|v| !v.is_truthy()) {
             return Err("No top-level options are allowed for this plugin at the time".into());
@@ -137,6 +138,21 @@ impl PluginInfo for Plugin {
 
             let options: StreamOptions = serde_json::from_value(config.into())
                 .map_err(|err| format!("invalid options: {err}"))?;
+
+            if stream_name.contains('/') || stream_name.contains('\\') {
+                return Err(format!(
+                    "invalid cluster stream name '{stream_name}': '/' and '\\' are not allowed"
+                )
+                .into());
+            }
+
+            if !listen_ports.insert(options.listen_port) {
+                return Err(format!(
+                    "cluster stream {stream_name} reuses listen_port {}; each cluster stream needs its own port",
+                    options.listen_port
+                )
+                .into());
+            }
 
             let mut nodes = BTreeMap::default();
 
@@ -157,13 +173,29 @@ impl PluginInfo for Plugin {
                 let public_key = PublicKey::from_bytes(&bytes)
                     .map_err(|err| format!("invalid public key {}: {err}", node.public_key))?;
 
-                nodes.insert(
+                let addrs: BTreeSet<TransportAddr> =
+                    node.addresses.into_iter().map(TransportAddr::Ip).collect();
+                if addrs.is_empty() {
+                    eprintln!(
+                        "WARN cluster {stream_name}: node {} has no configured addresses; direct connections may fail",
+                        public_key.show()
+                    );
+                }
+
+                let previous = nodes.insert(
                     public_key,
                     EndpointAddr {
                         id: public_key,
-                        addrs: node.addresses.into_iter().map(TransportAddr::Ip).collect(),
+                        addrs,
                     },
                 );
+                if previous.is_some() {
+                    return Err(format!(
+                        "cluster stream {stream_name} lists public key {} more than once",
+                        public_key.show()
+                    )
+                    .into());
+                }
             }
 
             let secret_key = key::secret_key(".", &stream_name).await?;
