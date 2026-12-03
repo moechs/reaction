@@ -120,6 +120,7 @@ $ sudo systemctl enable --now reaction.service
         binaries = [
             # Binaries
             "reaction",
+            "reaction-plugin-cluster",
             "reaction-plugin-container",
             "reaction-plugin-file",
             "reaction-plugin-hostfw",
@@ -150,6 +151,7 @@ $ sudo systemctl enable --now reaction.service
         # Build .deb
         debs = [
             "reaction",
+            "reaction-plugin-cluster",
             "reaction-plugin-container",
             "reaction-plugin-file",
             "reaction-plugin-hostfw",

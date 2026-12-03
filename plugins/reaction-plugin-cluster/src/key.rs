@@ -55,7 +55,10 @@ async fn set_secret_key(path: &str, key: &SecretKey) -> Result<(), String> {
 }
 
 pub fn key_b64_to_bytes(key: &str) -> Result<[u8; 32], DecodeError> {
-    let vec = data_encoding::BASE64URL.decode(key.as_bytes())?;
+    let key = key.trim();
+    let vec = data_encoding::BASE64URL
+        .decode(key.as_bytes())
+        .or_else(|_| data_encoding::BASE64URL_NOPAD.decode(key.as_bytes()))?;
     if vec.len() != 32 {
         return Err(DecodeError {
             position: vec.len(),
@@ -129,6 +132,17 @@ mod tests {
 
             assert_eq!(secret_key_parsed.public(), public_key_parsed);
         }
+    }
+
+    #[test]
+    fn secret_key_decode_accepts_unpadded_base64url() {
+        let padded = "g7U1LPq2cgGSyk6CH_v1QpoXowSFKVQ8IcFljd_ZKGw=";
+        let unpadded = padded.trim_end_matches('=');
+
+        assert_eq!(
+            key_b64_to_bytes(padded).unwrap(),
+            key_b64_to_bytes(unpadded).unwrap()
+        );
     }
 
     #[tokio::test]

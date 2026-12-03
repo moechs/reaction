@@ -16,6 +16,7 @@ COPY . .
 
 RUN cargo build --locked --release --workspace \
       --bin reaction \
+      --bin reaction-plugin-cluster \
       --bin reaction-plugin-container \
       --bin reaction-plugin-file \
       --bin reaction-plugin-hostfw \
@@ -46,6 +47,7 @@ RUN chmod 600 /etc/reaction/config.yml
 COPY LICENSE /usr/share/doc/reaction/LICENSE
 
 COPY --from=builder /reaction/target/release/reaction /usr/bin/reaction
+COPY --from=builder /reaction/target/release/reaction-plugin-cluster /usr/bin/
 COPY --from=builder /reaction/target/release/reaction-plugin-container /usr/bin/
 COPY --from=builder /reaction/target/release/reaction-plugin-file /usr/bin/
 COPY --from=builder /reaction/target/release/reaction-plugin-hostfw /usr/bin/

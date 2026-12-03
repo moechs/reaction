@@ -1,8 +1,11 @@
 [package]
 name = "reaction-plugin-cluster"
+description = "Cluster propagation plugin for reaction"
 version = "0.1.0"
 edition = "2024"
 license = "AGPL-3.0"
+repository = "https://github.com/moechs/reaction"
+default-run = "reaction-plugin-cluster"
 
 [dependencies]
 reaction-plugin.workspace = true
@@ -22,3 +25,11 @@ rand = "0.10.1"
 
 [dev-dependencies]
 assert_fs.workspace = true
+
+[package.metadata.deb]
+section = "net"
+revision = ""
+assets = [
+	[ "target/release/reaction-plugin-cluster", "/usr/bin/reaction-plugin-cluster", "755" ],
+]
+depends = ["reaction"]

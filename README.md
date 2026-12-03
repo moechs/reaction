@@ -15,6 +15,8 @@ This fork adds three input plugins and a host firewall action plugin:
 - `reaction-plugin-syslog`: receives syslog messages over UDP or TCP and feeds them into reaction streams.
 - `reaction-plugin-hostfw`: owns one nftables table, manages IP lists and file watchers, and provides host firewall ban/unban actions. See [`plugins/reaction-plugin-hostfw/README.md`](plugins/reaction-plugin-hostfw/README.md).
 
+The published image also includes the upstream `reaction-plugin-cluster` for propagating match events between reaction nodes; see [`plugins/reaction-plugin-cluster/README.md`](plugins/reaction-plugin-cluster/README.md).
+
 The daemon runtime is organized around explicit ownership boundaries: each filter's state is owned by a single task, database writes are serialized by one persistence actor, and delayed actions are admitted through a central scheduler. This removes lock-holding across asynchronous writes, makes time-dependent behavior deterministically testable with injected clocks and timers, and gives persistence failures stable diagnostic events. Configuration directories apply filename-ordered replacement for named objects, so environment-specific overrides can live in separate files; see [`docs/RUNTIME_CONTRACT.md`](docs/RUNTIME_CONTRACT.md).
 
 🚧 This program hasn't received external security audit yet. However, it already works well on many servers 🚧
