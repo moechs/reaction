@@ -1,6 +1,6 @@
 ## Changelog
 
-## Unreleased
+## v3.2.1
 
 - Fix hostfw post-apply verification when nftables omits the default `burst 5 packets` from a `limit rate` rule.
 
