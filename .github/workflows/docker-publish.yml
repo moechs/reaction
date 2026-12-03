@@ -12,8 +12,8 @@ permissions:
   contents: read
 
 concurrency:
-  group: 'docker-publish-${{ github.ref }}'
-  cancel-in-progress: true
+  group: 'docker-publish-${{ github.repository }}'
+  cancel-in-progress: false
 
 env:
   # Full Docker Hub image path; empty derives from username/repository.
