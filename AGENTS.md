@@ -39,7 +39,7 @@ Repository features:
 ## Build and deployment
 
 - `Dockerfile.release`: production image; includes all shipped binaries, `config/docker.yml`, `LICENSE` and runtime dependencies.
-- `docker-compose.example.yml`: deployment example with host networking, only `CAP_NET_ADMIN`, no-new-privileges and an optional restricted Docker socket proxy.
+- `docker-compose.example.yml`: deployment example with host networking, `NET_ADMIN` and an optional restricted Docker socket proxy.
 - `.github/workflows/docker-publish.yml`: multi-architecture image workflow triggered by `main` and `v*` tags.
 - Plugin paths must be absolute. Plugins running inside containers need `systemd: false` because `run0` is unavailable.
 - Default paths: config `/etc/reaction`, state `/var/lib/reaction`, socket `/run/reaction/reaction.sock`.

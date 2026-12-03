@@ -25,7 +25,7 @@ The daemon runtime is organized around explicit ownership boundaries: each filte
 
 Prebuilt multi-architecture images are available on Docker Hub as [`moechs/reaction`](https://hub.docker.com/r/moechs/reaction). See [`docker-compose.example.yml`](./docker-compose.example.yml) for a minimal deployment example; host firewall deployment notes are in [`plugins/reaction-plugin-hostfw/README.md`](plugins/reaction-plugin-hostfw/README.md).
 
-Firewall plugins require host networking and `CAP_NET_ADMIN`. The Compose example drops all other Linux capabilities and disables privilege escalation. Plugins running inside containers must set `systemd: false` because `run0` is unavailable.
+Firewall plugins require host networking and `CAP_NET_ADMIN`. Plugins running inside containers must set `systemd: false` because `run0` is unavailable.
 
 ### From source
 

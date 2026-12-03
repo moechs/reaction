@@ -1,5 +1,9 @@
 ## Changelog
 
+## Unreleased
+
+- Fix the Compose example to run with host networking and `NET_ADMIN`, without the explicit user, capability-drop, no-new-privileges and stop grace period settings.
+
 ## v3.2.1
 
 - Fix hostfw post-apply verification when nftables omits the default `burst 5 packets` from a `limit rate` rule.
