@@ -322,11 +322,54 @@ impl NftablesBackend {
 
 fn normalize_nft_text(text: &str) -> String {
     // nft normalizes inline set separators and line continuations differently
-    // from the configured ruleset, so compare only the meaningful tokens.
-    text.replace([',', '\\'], " ")
+    // from the configured ruleset, so compare only the meaningful tokens. It
+    // also omits the default packet burst when listing a limit rule.
+    let normalized = text
+        .replace([',', '\\'], " ")
         .split_whitespace()
         .collect::<Vec<_>>()
-        .join(" ")
+        .join(" ");
+    omit_default_packet_burst(&normalized)
+}
+
+fn omit_default_packet_burst(text: &str) -> String {
+    text.split_inclusive(';')
+        .map(|chunk| {
+            let (statement, terminator) = match chunk.strip_suffix(';') {
+                Some(statement) => (statement, ";"),
+                None => (chunk, ""),
+            };
+            match omit_default_packet_burst_in_statement(statement) {
+                Some(normalized) => format!("{normalized}{terminator}"),
+                None => chunk.to_owned(),
+            }
+        })
+        .collect()
+}
+
+fn omit_default_packet_burst_in_statement(statement: &str) -> Option<String> {
+    let tokens = statement.split_whitespace().collect::<Vec<_>>();
+    let mut seen_limit_rate = false;
+    let mut index = 0;
+    let mut result = Vec::with_capacity(tokens.len());
+
+    while index < tokens.len() {
+        if tokens[index] == "limit" && tokens.get(index + 1) == Some(&"rate") {
+            seen_limit_rate = true;
+        }
+        if seen_limit_rate
+            && tokens[index] == "burst"
+            && tokens.get(index + 1) == Some(&"5")
+            && tokens.get(index + 2) == Some(&"packets")
+        {
+            index += 3;
+            continue;
+        }
+        result.push(tokens[index]);
+        index += 1;
+    }
+
+    (result.len() != tokens.len()).then(|| result.join(" "))
 }
 
 fn config_requires_policy_drop(ruleset: &str) -> bool {

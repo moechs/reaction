@@ -1,5 +1,9 @@
 ## Changelog
 
+## Unreleased
+
+- Fix hostfw post-apply verification when nftables omits the default `burst 5 packets` from a `limit rate` rule.
+
 ## v3.2.0
 
 - Add `reaction-plugin-hostfw`, an nftables-only host firewall plugin that owns one table, watches IP list files, and provides ban/unban actions. Container deployment notes cover the required privileges, mounts and standard `show`/`flush` commands.

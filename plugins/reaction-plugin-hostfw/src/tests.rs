@@ -1523,6 +1523,38 @@ fn post_apply_verification_ignores_output_line_continuations() {
 }
 
 #[test]
+fn post_apply_verification_accepts_omitted_default_packet_burst() {
+    let config = RootOptions::from_values(vec![value(
+        r#"{"ruleset":"chain input { type filter hook input priority -10; policy drop; icmp type echo-request limit rate 5/second burst 5 packets accept; icmpv6 type echo-request limit rate 5/second burst 5 packets accept }"}"#,
+    )])
+    .unwrap();
+    let rendered = RenderedRuleset::render(&config, &BTreeMap::new()).unwrap();
+    let table = "table inet hostfw { chain input { type filter hook input priority -10; policy drop; icmp type echo-request limit rate 5/second accept icmpv6 type echo-request limit rate 5/second accept } }";
+    let backend = NftablesBackend::with_runners(
+        Arc::new(FakeNft::default().with_table_output(table)),
+        Arc::new(FakeCommands::nf_tables()),
+    );
+
+    backend.verify(&rendered).unwrap();
+}
+
+#[test]
+fn post_apply_verification_detects_changed_packet_burst() {
+    let config = RootOptions::from_values(vec![value(
+        r#"{"ruleset":"chain input { type filter hook input priority -10; policy drop; icmp type echo-request limit rate 5/second burst 10 packets accept }"}"#,
+    )])
+    .unwrap();
+    let rendered = RenderedRuleset::render(&config, &BTreeMap::new()).unwrap();
+    let table = "table inet hostfw { chain input { type filter hook input priority -10; policy drop; icmp type echo-request limit rate 5/second burst 5 packets accept } }";
+    let backend = NftablesBackend::with_runners(
+        Arc::new(FakeNft::default().with_table_output(table)),
+        Arc::new(FakeCommands::nf_tables()),
+    );
+
+    assert!(backend.verify(&rendered).is_err());
+}
+
+#[test]
 fn deleting_a_missing_element_is_idempotent() {
     let config = RootOptions::from_values(vec![value(r#"{"sets":{"bans":{}}}"#)]).unwrap();
     let rendered = RenderedRuleset::render(&config, &BTreeMap::new()).unwrap();
