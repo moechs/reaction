@@ -404,21 +404,30 @@ fn normalized_statements(line: &str) -> Vec<String> {
     statements
 }
 
+fn find_elements_body(output: &str) -> Option<&str> {
+    for (index, _) in output.match_indices("elements") {
+        let rest = output[index + "elements".len()..].trim_start();
+        if let Some(rest) = rest.strip_prefix('=') {
+            let rest = rest.trim_start();
+            if rest.starts_with('{') {
+                return Some(rest);
+            }
+        }
+    }
+    None
+}
+
 fn parse_set_elements(output: &str) -> Result<HashSet<IpEntry>, String> {
-    let Some(marker) = output.find("elements") else {
+    let Some(rest) = find_elements_body(output) else {
         return Ok(HashSet::new());
     };
-    let rest = &output[marker + "elements".len()..];
-    let Some(open) = rest.find('{') else {
-        return Err(format!("malformed elements list: {output}"));
-    };
-    let body = &rest[open + 1..];
-    let Some(close) = body.find('}') else {
+    let Some(close) = rest[1..].find('}') else {
         return Err(format!("unterminated elements list: {output}"));
     };
+    let body = &rest[1..1 + close];
 
     let mut elements = HashSet::new();
-    for token in body[..close].split(',') {
+    for token in body.split(',') {
         let token = token.trim();
         if token.is_empty() || token.starts_with("expires") {
             continue;

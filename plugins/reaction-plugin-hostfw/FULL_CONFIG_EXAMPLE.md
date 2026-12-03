@@ -209,5 +209,3 @@ The `list_name` pattern is defined in the `patterns` section, captured by `<list
 - CIDR bans require the `interval` flag on the target set; it is enabled in the example above.
 - If a set is declared as `version: ipv4`, an IPv6 address logs an ERROR and skips the action instead of writing to the wrong set.
 - If a set is declared as `version: ipv6`, an IPv4 address is handled the same way.
-
-Implementation: `plugins/reaction-plugin-hostfw/src/action.rs`. Regression tests: `ban_action_sends_add_element_to_the_control_task`, `unban_action_selects_the_ipv6_set`, and `cidr_ban_requires_an_interval_set`.

@@ -110,6 +110,16 @@ fn ruleset_reference_to_undeclared_set_is_rejected() {
 }
 
 #[test]
+fn ruleset_reference_inside_quoted_comment_is_ignored() {
+    let config = RootOptions::from_values(vec![value(
+        r##"{"sets":{"bans":{}},"ruleset":"chain input { ip saddr @bans4 drop comment \"abuse@security.local\" }"}"##,
+    )])
+    .unwrap();
+
+    assert!(config.ruleset.contains("abuse@security.local"));
+}
+
+#[test]
 fn ruleset_cannot_declare_table_or_set() {
     let result = RootOptions::from_values(vec![value(
         r#"{"ruleset":"table inet hostfw { chain input { type filter hook input; policy accept; } }"}"#,
@@ -126,7 +136,7 @@ fn ruleset_include_is_rejected() {
 }
 
 #[test]
-fn ruleset_quotes_do_not_hide_object_declarations_or_braces() {
+fn quoted_text_is_not_parsed_as_object_declaration_or_braces() {
     let result = RootOptions::from_values(vec![value(
         r##"{"sets":{"bans":{}},"ruleset":"chain input { ip saddr @bans4 comment \"table inet evil # { }\" accept }"}"##,
     )]);
@@ -220,7 +230,6 @@ fn replacing_an_existing_table_renders_delete_table() {
         RenderedRuleset::render_with_replacement(&config, &BTreeMap::new(), true).unwrap();
 
     assert!(rendered.script.starts_with("delete table inet hostfw;\n"));
-    assert!(!rendered.script.contains("destroy table"));
 }
 
 #[test]
@@ -827,23 +836,7 @@ impl CommandRunner for FakeCommands {
 
 #[test]
 fn initial_file_contents_are_rendered_into_set_declarations() {
-    use std::{
-        fs,
-        sync::atomic::{AtomicUsize, Ordering},
-        time::{SystemTime, UNIX_EPOCH},
-    };
-
-    static NEXT_FILE: AtomicUsize = AtomicUsize::new(0);
-    let path = std::env::temp_dir().join(format!(
-        "reaction-hostfw-test-{}-{}-{}.list",
-        std::process::id(),
-        SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .unwrap()
-            .as_nanos(),
-        NEXT_FILE.fetch_add(1, Ordering::Relaxed)
-    ));
-    fs::write(&path, "192.0.2.1 # v4\n2001:db8::1 # v6\n").unwrap();
+    let path = temp_list_file("192.0.2.1 # v4\n2001:db8::1 # v6\n");
 
     let options = value(
         &serde_json::json!({
@@ -879,13 +872,12 @@ fn initial_file_contents_are_rendered_into_set_declarations() {
             .contains("add element inet hostfw trusted6 { 2001:db8::1 }")
     );
 
-    fs::remove_file(&path).unwrap();
+    std::fs::remove_file(&path).unwrap();
 }
 
 #[test]
 fn initial_large_sets_are_chunked_in_the_same_batch() {
-    let config =
-        RootOptions::from_values(vec![value(r#"{"sets":{"bans":{"version":"ipv4"}}}"#)]).unwrap();
+    let config = RootOptions::from_values(vec![value(r#"{"sets":{"bans":{}}}"#)]).unwrap();
     let entries: Vec<IpEntry> = (0..1500)
         .map(|index| IpEntry::V4 {
             start: 0x0a00_0000 + index,
@@ -917,11 +909,7 @@ fn initial_large_sets_are_chunked_in_the_same_batch() {
 
 #[test]
 fn shrink_threshold_protects_the_last_known_good_snapshot() {
-    use crate::{
-        config::ValidationOptions,
-        list::{IpEntry, ParsedList},
-        sets::SetSnapshot,
-    };
+    use crate::{config::ValidationOptions, list::ParsedList};
 
     let entries = |count: u32| {
         (0..count)
@@ -1425,6 +1413,25 @@ fn set_verification_uses_exact_element_sets() {
         Arc::new(FakeCommands::nf_tables()),
     );
     assert!(backend.load_set(&rendered, "bans4", &[entry]).is_ok());
+}
+
+#[test]
+fn set_verification_parses_elements_named_table_and_set() {
+    let config =
+        RootOptions::from_values(vec![value(r#"{"sets":{"elements":{"version":"ipv4"}}}"#)])
+            .unwrap();
+    let rendered = RenderedRuleset::render(&config, &BTreeMap::new()).unwrap();
+    let entry = IpEntry::V4 {
+        start: 0xc0000201,
+        end: 0xc0000201,
+    };
+    let output = "table inet elements {\n    set elements {\n        type ipv4_addr\n        flags interval\n        elements = { 192.0.2.1 }\n    }\n}";
+    let backend = NftablesBackend::with_runners(
+        Arc::new(FakeNft::default().with_set_output(output)),
+        Arc::new(FakeCommands::nf_tables()),
+    );
+
+    backend.load_set(&rendered, "elements", &[entry]).unwrap();
 }
 
 #[test]

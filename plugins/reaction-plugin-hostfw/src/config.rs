@@ -542,9 +542,34 @@ fn nft_structural_chars(line: &str) -> Vec<char> {
 fn referenced_set_names(line: &str) -> Vec<String> {
     let chars: Vec<char> = line.chars().collect();
     let mut names = Vec::new();
+    let mut quote = None;
+    let mut escaped = false;
     let mut i = 0;
     while i < chars.len() {
-        if chars[i] != '@' {
+        let character = chars[i];
+        if escaped {
+            escaped = false;
+            i += 1;
+            continue;
+        }
+        if character == '\\' {
+            escaped = true;
+            i += 1;
+            continue;
+        }
+        if let Some(active) = quote {
+            if character == active {
+                quote = None;
+            }
+            i += 1;
+            continue;
+        }
+        if matches!(character, '\'' | '"') {
+            quote = Some(character);
+            i += 1;
+            continue;
+        }
+        if character != '@' {
             i += 1;
             continue;
         }
