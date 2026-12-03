@@ -10,12 +10,18 @@ This repository is a fork of [reaction](https://framagit.org/ppom/reaction), mai
 
 This fork adds three input plugins and a host firewall action plugin:
 
-- `reaction-plugin-container`: feeds stdout/stderr from running containers into reaction streams via the Docker Engine API.
-- `reaction-plugin-file`: follows text files and glob patterns, handling rotation, truncation and start position without an external `tail` process.
-- `reaction-plugin-syslog`: receives syslog messages over UDP or TCP and feeds them into reaction streams.
+- `reaction-plugin-container`: feeds stdout/stderr from running containers into reaction streams via the Docker Engine API. See [`plugins/reaction-plugin-container/README.md`](plugins/reaction-plugin-container/README.md).
+- `reaction-plugin-file`: follows text files and glob patterns, handling rotation, truncation and start position without an external `tail` process. See [`plugins/reaction-plugin-file/README.md`](plugins/reaction-plugin-file/README.md).
+- `reaction-plugin-syslog`: receives syslog messages over UDP or TCP and feeds them into reaction streams. See [`plugins/reaction-plugin-syslog/README.md`](plugins/reaction-plugin-syslog/README.md).
 - `reaction-plugin-hostfw`: owns one nftables table, manages IP lists and file watchers, and provides host firewall ban/unban actions. See [`plugins/reaction-plugin-hostfw/README.md`](plugins/reaction-plugin-hostfw/README.md).
 
-The published image also includes the upstream `reaction-plugin-cluster` for propagating match events between reaction nodes; see [`plugins/reaction-plugin-cluster/README.md`](plugins/reaction-plugin-cluster/README.md).
+The published image also includes these upstream plugins:
+
+- `reaction-plugin-cluster`: propagates match events between reaction nodes. See [`plugins/reaction-plugin-cluster/README.md`](plugins/reaction-plugin-cluster/README.md).
+- `reaction-plugin-httpban`: soft-bans IPs in an embedded Pingora reverse proxy. See [`plugins/reaction-plugin-httpban/README.md`](plugins/reaction-plugin-httpban/README.md).
+- `reaction-plugin-ipset`: maintains `ipset` sets and iptables/ip6tables rules for ban actions. See [`plugins/reaction-plugin-ipset/README.md`](plugins/reaction-plugin-ipset/README.md).
+- `reaction-plugin-nftables`: maintains sets and rules in a dedicated nftables table for ban actions. See [`plugins/reaction-plugin-nftables/README.md`](plugins/reaction-plugin-nftables/README.md).
+- `reaction-plugin-virtual`: forwards action lines to in-process virtual streams. See [`plugins/reaction-plugin-virtual/README.md`](plugins/reaction-plugin-virtual/README.md).
 
 The daemon runtime is organized around explicit ownership boundaries: each filter's state is owned by a single task, database writes are serialized by one persistence actor, and delayed actions are admitted through a central scheduler. This removes lock-holding across asynchronous writes, makes time-dependent behavior deterministically testable with injected clocks and timers, and gives persistence failures stable diagnostic events. Configuration directories apply filename-ordered replacement for named objects, so environment-specific overrides can live in separate files; see [`docs/RUNTIME_CONTRACT.md`](docs/RUNTIME_CONTRACT.md).
 
