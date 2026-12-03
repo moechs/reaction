@@ -10,7 +10,10 @@ use tracing::{error, info};
 
 use crate::{
     concepts::{Action, Duplicate, Filter, LineContext, Match, Pattern, Time},
-    daemon::{action::ActionSchedulerHandle, time::TimeSource},
+    daemon::{
+        action::{ActionSchedulerHandle, match_matches_patterns},
+        time::TimeSource,
+    },
     protocol::{Order, PatternStatus},
 };
 
@@ -284,17 +287,9 @@ impl FilterStateOwner {
     ) -> BTreeMap<String, PatternStatus> {
         let filter = self.filter;
         if let Order::Flush = order {
-            self.scheduler.flush(filter).await;
+            self.scheduler.flush(filter, patterns).await;
         }
-        let is_match = |match_: &Match| {
-            match_
-                .iter()
-                .zip(filter.patterns.as_ref())
-                .filter_map(|(a_match, pattern)| {
-                    patterns.get(pattern.as_ref()).map(|regex| (a_match, regex))
-                })
-                .all(|(a_match, regex)| regex.is_match(a_match))
-        };
+        let is_match = |match_: &Match| match_matches_patterns(match_, filter, patterns);
 
         let mut cs: BTreeMap<_, _> = {
             let cloned_matches = self

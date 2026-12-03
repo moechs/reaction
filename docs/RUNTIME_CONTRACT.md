@@ -35,7 +35,7 @@ On shutdown the actor processes queued messages before closing the database. tre
 
 `ActionScheduler` owns timer registration, action admission and shutdown-token ownership. Its command channel has capacity 256. Command actions take the `concurrency` permit; plugin actions use the plugin send path and do not wait for completion.
 
-`Flush` and `CancelOnShutdown` cancel pending timers. `Shutdown` cancels pending timers except `onexit` actions and closes the scheduler after admitted actions are tracked by the shutdown token.
+`Flush` cancels pending timers whose match satisfies the requested pattern filters; without pattern filters it cancels all pending timers for the selected filter. `CancelOnShutdown` and `Shutdown` cancel pending timers except `onexit` actions; `Shutdown` also closes the scheduler after admitted actions are tracked by the shutdown token.
 
 ### Time injection
 

@@ -154,7 +154,7 @@ The embedded database defaults to `/var/lib/reaction` and can be relocated with 
 
 - `reaction start` runs the server
 - `reaction show` shows pending actions (ie. current bans)
-- `reaction flush` runs pending actions immediately (ie. clears bans)
+- `reaction flush` runs pending actions immediately (ie. clears bans); pattern arguments limit both flushed state and pending actions to matching items
 - `reaction trigger` manually triggers a filter (ie. runs a custom ban)
 - `reaction rotate` rotates the state database
 - `reaction test-regex` tests regexes against sample lines

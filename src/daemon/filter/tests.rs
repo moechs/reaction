@@ -10,7 +10,10 @@ use reaction_plugin::shutdown::ShutdownController;
 use regex::Regex;
 use serde_json::json;
 use tempfile::TempPath;
-use tokio::{sync::Semaphore, time::sleep};
+use tokio::{
+    sync::{Semaphore, watch},
+    time::sleep,
+};
 
 use super::{
     FilterManager, React,
@@ -19,7 +22,7 @@ use super::{
 use crate::{
     concepts::{Action, Duplicate, Filter, LineContext, Pattern, Patterns, Time, now},
     daemon::{
-        action::spawn_action_scheduler,
+        action::{ActionSchedulerHandle, spawn_action_scheduler},
         persistence::spawn_persistence_actor,
         time::{TimeSource, Timer},
     },
@@ -138,6 +141,7 @@ impl TestBed {
             az_patterns: self.az_patterns,
             ip_patterns: self.ip_patterns,
             now,
+            scheduler: scheduler.clone(),
             manager: FilterManager::new(
                 filter,
                 &persistence,
@@ -159,6 +163,7 @@ pub struct TestBed2 {
     pub _out_path: TempPath,
     pub out_file: String,
     pub semaphore: Arc<Semaphore>,
+    pub(crate) scheduler: ActionSchedulerHandle,
     pub now: Time,
     pub manager: FilterManager,
     pub az_patterns: Patterns,
@@ -1829,4 +1834,73 @@ async fn show_then_flush_triggers() {
             }
         }
     }
+}
+
+#[tokio::test]
+async fn flush_with_pattern_keeps_unrelated_pending_action() {
+    let bed = TestBed::default();
+    let filter = Filter::new_static(
+        vec![Action::new(
+            vec!["sh", "-c", &format!("echo a2 <az> >> {}", bed.out_file)],
+            Some("10s"),
+            false,
+            "test",
+            "test",
+            "a2",
+            &bed.az_patterns,
+            0,
+        )],
+        vec!["test <az>"],
+        None,
+        None,
+        "test",
+        "test",
+        Duplicate::Rerun,
+        &bed.az_patterns,
+    );
+
+    let now = now();
+    let now1s = now - Time::from_secs(1);
+    let one = vec!["one".to_string()];
+    let two = vec!["two".to_string()];
+    let db = TempDatabase::from_loaded_db(HashMap::from([(
+        filter_triggers_db_name(filter),
+        HashMap::from([
+            (one.clone().into(), json!({now1s.as_nanos().to_string(): 1})),
+            (two.clone().into(), json!({now1s.as_nanos().to_string(): 1})),
+        ]),
+    )]))
+    .await;
+
+    let (fire_tx, fire_rx) = watch::channel(false);
+    let timer = Timer::with(move |_| {
+        let mut fire_rx = fire_rx.clone();
+        Box::pin(async move {
+            loop {
+                if *fire_rx.borrow() {
+                    break;
+                }
+                fire_rx.changed().await.expect("timer gate stays open");
+            }
+        })
+    });
+    let bed = bed.part2_with_timer(filter, now, Some(db), timer).await;
+
+    let patterns = BTreeMap::from([(
+        bed.az_patterns.iter().next().unwrap().1.clone(),
+        Regex::new("^one$").unwrap(),
+    )]);
+    bed.manager.handle_order(&patterns, Order::Flush, now).await;
+    bed.scheduler.now().await;
+
+    let state = bed.manager.state_snapshot().await;
+    assert_eq!(
+        state.triggers.keys().collect::<BTreeSet<_>>(),
+        BTreeSet::from([&two]),
+    );
+
+    fire_tx.send(true).unwrap();
+    sleep(Duration::from_millis(80)).await;
+
+    assert_eq!(read_to_string(&bed.out_file).unwrap(), "a2 one\na2 two\n");
 }
