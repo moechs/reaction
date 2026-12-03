@@ -15,6 +15,7 @@ use reaction_plugin::{
 use remoc::Connect;
 use tokio::{
     process::{Child, ChildStderr},
+    task::JoinHandle,
     time::timeout,
 };
 use tracing::{error, info};
@@ -26,6 +27,8 @@ use crate::{
 
 pub struct PluginManager {
     child: Child,
+    connection: JoinHandle<()>,
+    stderr: JoinHandle<()>,
     shutdown: ShutdownToken,
     plugin: &'static Plugin,
     plugin_info: PluginInfoClient,
@@ -56,92 +59,183 @@ impl PluginManager {
             .await
             .map_err(|err| systemd_error(plugin, "could not launch plugin", err))?;
 
-        {
-            let stderr = child.stderr.take().unwrap();
-            // let shutdown = shutdown.clone();
-            tokio::spawn(async move { handle_stderr(stderr, plugin.name.clone()).await });
+        match Self::setup(plugin, &mut child).await {
+            Ok((plugin_info, connection, stderr, streams, actions)) => Ok(Self {
+                child,
+                connection,
+                stderr,
+                shutdown,
+                plugin,
+                plugin_info,
+                streams,
+                actions,
+            }),
+            Err(err) => {
+                kill_child(child, format!("plugin {}", plugin.name), 5).await;
+                Err(err)
+            }
         }
+    }
 
-        let stdin = child.stdin.take().unwrap();
-        let stdout = child.stdout.take().unwrap();
+    async fn setup(
+        plugin: &'static Plugin,
+        child: &mut Child,
+    ) -> Result<
+        (
+            PluginInfoClient,
+            JoinHandle<()>,
+            JoinHandle<()>,
+            BTreeSet<String>,
+            BTreeSet<String>,
+        ),
+        String,
+    > {
+        let stderr_pipe = child.stderr.take().unwrap();
+        let stderr =
+            tokio::spawn(async move { handle_stderr(stderr_pipe, plugin.name.clone()).await });
 
-        let (conn, _tx, mut rx): (
-            _,
-            remoc::rch::base::Sender<()>,
-            remoc::rch::base::Receiver<PluginInfoClient>,
-        ) = Connect::io(remoc::Cfg::default(), stdout, stdin)
-            .await
-            .map_err(|err| {
-                systemd_error(plugin, "could not init communication with plugin", err)
-            })?;
+        let result = async {
+            let stdin = child.stdin.take().unwrap();
+            let stdout = child.stdout.take().unwrap();
 
-        tokio::spawn(conn);
+            let (conn, _tx, mut rx): (
+                _,
+                remoc::rch::base::Sender<()>,
+                remoc::rch::base::Receiver<PluginInfoClient>,
+            ) = Connect::io(remoc::Cfg::default(), stdout, stdin)
+                .await
+                .map_err(|err| {
+                    systemd_error(plugin, "could not init communication with plugin", err)
+                })?;
 
-        let mut plugin_info = rx
-            .recv()
-            .await
-            .map_err(|err| format!("could not retrieve initial information from plugin: {err}"))?
-            .ok_or("could not retrieve initial information from plugin: no data")?;
+            let connection = tokio::spawn(async move {
+                if let Err(err) = conn.await {
+                    error!("plugin {}: connection ended: {err}", plugin.name);
+                }
+            });
 
-        let manifest = plugin_info
-            .manifest()
-            .await
-            .map_err(|err| format!("error while getting plugin {} manifest: {err}", plugin.name))?;
+            let setup = async {
+                let mut plugin_info = rx
+                    .recv()
+                    .await
+                    .map_err(|err| {
+                        format!("could not retrieve initial information from plugin: {err}")
+                    })?
+                    .ok_or("could not retrieve initial information from plugin: no data")?;
 
-        let my_hello = Hello::new();
+                let manifest = plugin_info.manifest().await.map_err(|err| {
+                    format!("error while getting plugin {} manifest: {err}", plugin.name)
+                })?;
 
-        if let Err(hint) = Hello::is_compatible(&my_hello, &manifest.hello) {
-            return Err(format!(
-                "reaction can't handle plugin {} with incompatible version {}.{}: current version: {}.{}. {}",
-                plugin.name,
-                manifest.hello.version_major,
-                manifest.hello.version_minor,
-                my_hello.version_major,
-                my_hello.version_minor,
-                hint
-            ));
+                let my_hello = Hello::new();
+
+                if let Err(hint) = Hello::is_compatible(&my_hello, &manifest.hello) {
+                    return Err(format!(
+                        "reaction can't handle plugin {} with incompatible version {}.{}: current version: {}.{}. {}",
+                        plugin.name,
+                        manifest.hello.version_major,
+                        manifest.hello.version_minor,
+                        my_hello.version_major,
+                        my_hello.version_minor,
+                        hint
+                    ));
+                }
+
+                Ok::<_, String>((plugin_info, manifest.streams, manifest.actions))
+            }
+            .await;
+
+            match setup {
+                Ok((plugin_info, streams, actions)) => {
+                    Ok((plugin_info, connection, streams, actions))
+                }
+                Err(err) => {
+                    connection.abort();
+                    Err(err)
+                }
+            }
         }
+        .await;
 
-        Ok(Self {
-            child,
-            shutdown,
-            plugin,
-            plugin_info,
-            streams: manifest.streams,
-            actions: manifest.actions,
-        })
+        match result {
+            Ok((plugin_info, connection, streams, actions)) => {
+                Ok((plugin_info, connection, stderr, streams, actions))
+            }
+            Err(err) => {
+                stderr.abort();
+                Err(err)
+            }
+        }
     }
 
     async fn handle_child(mut self) {
-        const PLUGIN_STOP_GRACE_TIME: u64 = 15;
-
         // wait either for the child process to exit on its own or for the shutdown signal
         tokio::select! {
             status = self.child.wait() => {
+                self.connection.abort();
+                self.stderr.abort();
                 self.print_exit(status);
                 return;
             }
             _ = self.shutdown.wait() => {}
         }
 
-        match timeout(
+        self.close().await;
+    }
+
+    async fn close(mut self) {
+        const PLUGIN_STOP_GRACE_TIME: u64 = 15;
+        const PLUGIN_EXIT_GRACE_TIME: u64 = 5;
+
+        let closed = match timeout(
             Duration::from_secs(PLUGIN_STOP_GRACE_TIME),
             self.plugin_info.close(),
         )
         .await
         {
-            Ok(Ok(())) => (),
+            Ok(Ok(())) => true,
             Ok(Err(err)) => {
                 error!("plugin {}: {err}", self.plugin.name);
+                false
             }
-            // got timeout
             Err(_) => {
                 error!(
                     "plugin {} did not respond to close request in time, killing",
                     self.plugin.name
                 );
-                kill_child(self.child, format!("plugin {}", self.plugin.name), 5).await;
+                false
             }
+        };
+        self.connection.abort();
+        self.stderr.abort();
+
+        if !closed {
+            kill_child(
+                self.child,
+                format!("plugin {}", self.plugin.name),
+                PLUGIN_EXIT_GRACE_TIME,
+            )
+            .await;
+            return;
+        }
+
+        if timeout(
+            Duration::from_secs(PLUGIN_EXIT_GRACE_TIME),
+            self.child.wait(),
+        )
+        .await
+        .is_err()
+        {
+            error!(
+                "plugin {} did not exit after close request, killing",
+                self.plugin.name
+            );
+            kill_child(
+                self.child,
+                format!("plugin {}", self.plugin.name),
+                PLUGIN_EXIT_GRACE_TIME,
+            )
+            .await;
         }
     }
 
@@ -229,19 +323,27 @@ pub struct Plugins {
 impl Plugins {
     pub async fn new(config: &'static Config, shutdown: ShutdownToken) -> Result<Self, String> {
         let mut this = Self::default();
+        let result: Result<(), String> = async {
+            for plugin in config.plugins.values() {
+                let name = plugin.name.clone();
+                this.load_plugin(plugin, &config.state_directory, shutdown.clone())
+                    .await
+                    .map_err(|err| format!("plugin {name}: {err}]"))?;
+            }
 
-        for plugin in config.plugins.values() {
-            let name = plugin.name.clone();
-            this.load_plugin(plugin, &config.state_directory, shutdown.clone())
-                .await
-                .map_err(|err| format!("plugin {name}: {err}]"))?;
+            this.aggregate_plugin_configs(config)?;
+            this.load_plugin_configs().await?;
+            Ok(())
         }
+        .await;
 
-        this.aggregate_plugin_configs(config)?;
-
-        this.load_plugin_configs().await?;
-
-        Ok(this)
+        match result {
+            Ok(()) => Ok(this),
+            Err(err) => {
+                this.shutdown().await;
+                Err(err)
+            }
+        }
     }
 
     async fn load_plugin(
@@ -252,24 +354,25 @@ impl Plugins {
     ) -> Result<(), String> {
         let name = plugin.name.clone();
         let manager = PluginManager::new(plugin, state_directory, shutdown).await?;
+        let streams = manager.streams.clone();
+        let actions = manager.actions.clone();
+        self.plugins.insert(name.clone(), manager);
 
-        for stream in &manager.streams {
-            if let Some(name) = self.stream_to_plugin.insert(stream.clone(), name.clone()) {
+        for stream in &streams {
+            if let Some(existing) = self.stream_to_plugin.insert(stream.clone(), name.clone()) {
                 return Err(format!(
-                    "plugin {name} already exposed a stream with type name '{stream}'",
+                    "plugin {existing} already exposed a stream with type name '{stream}'",
                 ));
             }
         }
 
-        for action in &manager.actions {
-            if let Some(name) = self.action_to_plugin.insert(action.clone(), name.clone()) {
+        for action in &actions {
+            if let Some(existing) = self.action_to_plugin.insert(action.clone(), name.clone()) {
                 return Err(format!(
-                    "plugin {name} already exposed a action with type name '{action}'",
+                    "plugin {existing} already exposed a action with type name '{action}'",
                 ));
             }
         }
-
-        self.plugins.insert(name, manager);
         Ok(())
     }
 
@@ -386,6 +489,10 @@ impl Plugins {
         })
     }
 
+    pub async fn shutdown(self) {
+        join_all(self.plugins.into_values().map(|plugin| plugin.close())).await;
+    }
+
     pub fn manager(self) {
         for plugin in self.plugins.into_values() {
             tokio::spawn(async move {
@@ -411,4 +518,87 @@ fn display_plugin_exposed_types(
         );
     }
     format!("No plugin provides the {name} type: {invalid}")
+}
+
+#[cfg(test)]
+mod tests {
+    use std::{
+        os::unix::fs::PermissionsExt,
+        path::{Path, PathBuf},
+        process::Command as StdCommand,
+        time::Duration,
+    };
+
+    use reaction_plugin::shutdown::ShutdownController;
+    use tempfile::TempDir;
+    use tokio::{fs, time::timeout};
+
+    use super::*;
+
+    fn virtual_plugin_path() -> String {
+        let target_dir = std::env::var_os("CARGO_TARGET_DIR")
+            .map(PathBuf::from)
+            .unwrap_or_else(|| Path::new(env!("CARGO_MANIFEST_DIR")).join("target"));
+        let status = StdCommand::new("cargo")
+            .args(["build", "-p", "reaction-plugin-virtual"])
+            .env("CARGO_TARGET_DIR", &target_dir)
+            .status()
+            .unwrap();
+        assert!(status.success());
+        target_dir
+            .join("debug/reaction-plugin-virtual")
+            .to_string_lossy()
+            .into_owned()
+    }
+
+    #[tokio::test]
+    async fn shutdown_closes_plugins() {
+        let dir = TempDir::new().unwrap();
+        let mut plugin = Plugin::default();
+        plugin.name = "virtual".into();
+        plugin.path = virtual_plugin_path();
+        plugin.check_root = false;
+        plugin.systemd = false;
+        let plugin = Box::leak(Box::new(plugin));
+        let manager = PluginManager::new(plugin, dir.path(), ShutdownController::new().token())
+            .await
+            .unwrap();
+        let mut plugins = Plugins::default();
+        plugins.plugins.insert("virtual".into(), manager);
+
+        timeout(Duration::from_secs(10), plugins.shutdown())
+            .await
+            .expect("plugin closed promptly");
+    }
+
+    #[tokio::test]
+    async fn new_failure_kills_launched_plugin() {
+        let dir = TempDir::new().unwrap();
+        let marker = dir.path().join("closed");
+        let script = dir.path().join("stub.sh");
+        fs::write(
+            &script,
+            format!(
+                "#!/bin/sh\ntrap 'touch \"{}\"; exit 0' TERM\nexec 1>&-\nwhile :; do sleep 1; done\n",
+                marker.display()
+            ),
+        )
+        .await
+        .unwrap();
+        fs::set_permissions(&script, std::fs::Permissions::from_mode(0o700))
+            .await
+            .unwrap();
+        let mut plugin = Plugin::default();
+        plugin.name = "stub".into();
+        plugin.path = script.to_string_lossy().into_owned();
+        plugin.check_root = false;
+        plugin.systemd = false;
+        let plugin = Box::leak(Box::new(plugin));
+
+        let result =
+            PluginManager::new(plugin, dir.path(), ShutdownController::new().token()).await;
+
+        assert!(result.is_err());
+        assert!(marker.exists());
+    }
 }

@@ -165,126 +165,141 @@ async fn daemon_start(
 ) -> Result<(), Box<dyn Error + Send + Sync>> {
     let mut plugins = Plugins::new(config, shutdown.clone()).await?;
 
-    // Open Database
-    let (cancellation, task_tracker) = shutdown.clone().split();
-    let mut db = Database::open(
-        config.state_directory.clone(),
-        config.runtime_directory.clone(),
-        cancellation,
-        task_tracker,
-    )
-    .await?;
-    let db_error_rx = db.take_error_rx();
-    let persistence = spawn_persistence_actor(db)?;
-    let time_source = TimeSource::production();
-    let timer = Timer::production();
+    let startup = async {
+        // Open Database
+        let (cancellation, task_tracker) = shutdown.clone().split();
+        let mut db = Database::open(
+            config.state_directory.clone(),
+            config.runtime_directory.clone(),
+            cancellation,
+            task_tracker,
+        )
+        .await?;
+        let db_error_rx = db.take_error_rx();
+        let persistence = spawn_persistence_actor(db)?;
+        let time_source = TimeSource::production();
+        let timer = Timer::production();
 
-    let (state, stream_managers) = {
-        // Semaphore limiting action execution concurrency
-        let exec_limit = match config.concurrency {
-            0 => None,
-            n => Some(Arc::new(Semaphore::new(n))),
-        };
+        let (state, stream_managers) = {
+            // Semaphore limiting action execution concurrency
+            let exec_limit = match config.concurrency {
+                0 => None,
+                n => Some(Arc::new(Semaphore::new(n))),
+            };
 
-        let mut action_plugins = BTreeMap::new();
-        for stream in config.streams.values() {
-            for filter in stream.filters.values() {
-                for action in filter.actions.values().filter(|action| action.is_plugin()) {
-                    let name = action.to_string();
-                    let plugin = plugins.get_action_impl(name.clone()).ok_or_else(|| {
-                        format!("action {name} doesn't load a plugin. this is a bug!")
-                    })?;
-                    action_plugins.insert(name, plugin);
+            let mut action_plugins = BTreeMap::new();
+            for stream in config.streams.values() {
+                for filter in stream.filters.values() {
+                    for action in filter.actions.values().filter(|action| action.is_plugin()) {
+                        let name = action.to_string();
+                        let plugin = plugins.get_action_impl(name.clone()).ok_or_else(|| {
+                            format!("action {name} doesn't load a plugin. this is a bug!")
+                        })?;
+                        action_plugins.insert(name, plugin);
+                    }
                 }
             }
-        }
-        let scheduler = spawn_action_scheduler(
-            exec_limit,
-            time_source.clone(),
-            timer.clone(),
-            action_plugins,
-        );
-        let scheduler_cancel = scheduler.clone();
-        let shutdown_wait = shutdown.clone();
-        tokio::spawn(async move {
-            shutdown_wait.wait().await;
-            scheduler_cancel.cancel_on_shutdown().await;
-            scheduler_cancel.shutdown().await;
-        });
-        let persistence_shutdown = persistence.clone();
-        let shutdown_wait = shutdown.clone();
-        tokio::spawn(async move {
-            shutdown_wait.wait().await;
-            persistence_shutdown.shutdown().await;
-        });
-
-        // Filter managers
-        let now = time_source.now();
-        let mut state = HashMap::new();
-        let mut stream_managers = Vec::new();
-        for stream in config.streams.values() {
-            let mut filter_managers = HashMap::new();
-            for filter in stream.filters.values() {
-                let manager = FilterManager::new(
-                    filter,
-                    &persistence,
-                    &scheduler,
-                    time_source.clone(),
-                    shutdown.clone(),
-                    now,
-                )
-                .await?;
-                filter_managers.insert(filter, manager);
-            }
-            state.insert(stream, filter_managers.clone());
-
-            stream_managers.push(
-                StreamManager::new(
-                    stream,
-                    filter_managers,
-                    time_source.clone(),
-                    shutdown.clone(),
-                    &mut plugins,
-                )
-                .await?,
+            let scheduler = spawn_action_scheduler(
+                exec_limit,
+                time_source.clone(),
+                timer.clone(),
+                action_plugins,
             );
+            let scheduler_cancel = scheduler.clone();
+            let shutdown_wait = shutdown.clone();
+            tokio::spawn(async move {
+                shutdown_wait.wait().await;
+                scheduler_cancel.cancel_on_shutdown().await;
+                scheduler_cancel.shutdown().await;
+            });
+            let persistence_shutdown = persistence.clone();
+            let shutdown_wait = shutdown.clone();
+            tokio::spawn(async move {
+                shutdown_wait.wait().await;
+                persistence_shutdown.shutdown().await;
+            });
+
+            // Filter managers
+            let now = time_source.now();
+            let mut state = HashMap::new();
+            let mut stream_managers = Vec::new();
+            for stream in config.streams.values() {
+                let mut filter_managers = HashMap::new();
+                for filter in stream.filters.values() {
+                    let manager = FilterManager::new(
+                        filter,
+                        &persistence,
+                        &scheduler,
+                        time_source.clone(),
+                        shutdown.clone(),
+                        now,
+                    )
+                    .await?;
+                    filter_managers.insert(filter, manager);
+                }
+                state.insert(stream, filter_managers.clone());
+
+                stream_managers.push(
+                    StreamManager::new(
+                        stream,
+                        filter_managers,
+                        time_source.clone(),
+                        shutdown.clone(),
+                        &mut plugins,
+                    )
+                    .await?,
+                );
+            }
+            (state, stream_managers)
+        };
+
+        let filter_handles: Vec<_> = state
+            .values()
+            .flat_map(|filters| filters.values().cloned())
+            .collect();
+        let shutdown_wait = shutdown.clone();
+        tokio::spawn(async move {
+            shutdown_wait.wait().await;
+            for filter in filter_handles {
+                filter.shutdown().await;
+            }
+        });
+
+        // Handle if DB fails
+        exit_state.watch_db_errors(shutdown_delegate, db_error_rx);
+
+        // Open socket and run task
+        let socket = Socket::open(socket).await?;
+        socket.manager(
+            config,
+            state,
+            time_source,
+            shutdown.clone(),
+            persistence.clone(),
+        );
+
+        // all core systems started, we can run start commands
+        *config_started = true;
+        if !config.start() {
+            return Err("a start command failed, exiting.".into());
         }
-        (state, stream_managers)
+        Ok::<_, Box<dyn Error + Send + Sync>>((stream_managers, persistence))
+    }
+    .await;
+
+    let (stream_managers, persistence) = match startup {
+        Ok(startup) => startup,
+        Err(err) => {
+            plugins.shutdown().await;
+            return Err(err);
+        }
     };
 
-    let filter_handles: Vec<_> = state
-        .values()
-        .flat_map(|filters| filters.values().cloned())
-        .collect();
-    let shutdown_wait = shutdown.clone();
-    tokio::spawn(async move {
-        shutdown_wait.wait().await;
-        for filter in filter_handles {
-            filter.shutdown().await;
-        }
-    });
-
-    // Handle if DB fails
-    exit_state.watch_db_errors(shutdown_delegate, db_error_rx);
-
-    // Open socket and run task
-    let socket = Socket::open(socket).await?;
-    socket.manager(
-        config,
-        state,
-        time_source,
-        shutdown.clone(),
-        persistence.clone(),
-    );
-
-    // all core systems started, we can run start commands
-    *config_started = true;
-    if !config.start() {
-        return Err("a start command failed, exiting.".into());
-    }
-
     // Finish plugin setup
-    plugins.start().await?;
+    if let Err(err) = plugins.start().await {
+        plugins.shutdown().await;
+        return Err(err.into());
+    }
     plugins.manager();
 
     // Start db rotation at regular interval
