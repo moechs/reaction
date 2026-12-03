@@ -17,8 +17,8 @@ This plugin is inherited from upstream reaction and is kept in this fork's works
 
 ## How it works
 
-- Each node has an iroh secret key stored as `secret_key_<stream_name>.txt` in the plugin working directory, which is `$state_directory/plugin_data/cluster/`. New files are created with mode `0600`. The corresponding public key is printed as `INFO public key of this node for cluster <stream>: <key>` during `load_config()`; share it with the other nodes.
-- A stream lists only its peers, never itself. Peers are identified by base64url-encoded 32-byte public keys; `addresses` are optional direct `SocketAddr` hints. iroh relays are disabled, so peers normally need to be directly reachable on `listen_port` (UDP).
+- Each node has an iroh secret key stored as `secret_key_<stream_name>.txt` in the plugin working directory, which is `$state_directory/plugin_data/cluster/`. New files are created with mode `0600`. The corresponding public key is printed as `INFO public key of this node for cluster <stream>: <key>` during `load_config()`; include it in the shared `nodes` list. Self-filtering matches only a public key derived from the local secret key file, so never replace that file with a key generated elsewhere.
+- A stream's `nodes` list may include every cluster node, including this node. Entries matching this node's public key are ignored, so all nodes can share the same configuration. Peers are identified by base64url-encoded 32-byte public keys; `addresses` are optional direct `SocketAddr` hints. iroh relays are disabled, so peers normally need to be directly reachable on `listen_port` (UDP).
 - Transport is QUIC with ALPN `reaction_cluster_1` and wire protocol version `1`. Each line is framed as `u64 seconds + u32 nanoseconds + u32 length + UTF-8 bytes`; the maximum line size is 64 KiB.
 - One connection manager runs per peer. Outbound connections retry with jittered exponential backoff (start 500 ms, factor 1.5, capped at 1 h; 0–20% jitter). Inbound connections are accepted only from public keys listed in the stream configuration. When both sides connect at once, the larger connection id wins.
 - An action sends its rendered line to every peer and, when `self: true`, also to the local node's own cluster stream. While a peer is unreachable, messages are queued in treedb (`message_queue_<local_id>_<remote_id>`) and sent oldest first after reconnection. Queued messages older than `message_timeout` are dropped.
@@ -78,7 +78,7 @@ Stream options:
 | `listen_port` | required | UDP port used for the iroh endpoint. |
 | `bind_ipv4` | `0.0.0.0` | IPv4 bind address. Set to `null` to disable IPv4. |
 | `bind_ipv6` | `::` | IPv6 bind address. Set to `null` to disable IPv6. |
-| `nodes` | required | Non-empty list of remote peers. |
+| `nodes` | required | List of cluster nodes; empty only for the first load that generates the secret key. |
 | `message_timeout` | required | Drop queued messages once they are older than this duration, e.g. `30m`. |
 
 At least one of `bind_ipv4` and `bind_ipv6` must be enabled. Stream names cannot contain `.`; this is a core constraint.
@@ -87,8 +87,8 @@ Node options:
 
 | Key | Default | Description |
 | --- | --- | --- |
-| `public_key` | required | Base64url public key of the remote node. |
-| `addresses` | `[]` | Optional direct `SocketAddr` hints for the remote node. |
+| `public_key` | required | Base64url public key of a cluster node. |
+| `addresses` | `[]` | Optional direct `SocketAddr` hints for that node. |
 
 Action options:
 
@@ -100,7 +100,9 @@ Action options:
 
 ### Configuration validation
 
-- Duplicate peer public keys and reused `listen_port` values are rejected.
+- Entries matching this node's public key are ignored before duplicate checks, so duplicated local entries are harmless. Duplicate remote peer public keys and reused `listen_port` values are rejected.
+- A configuration containing only this node's public key is rejected because no remote peer remains.
+- An empty `nodes` list is accepted only for the load that generates `secret_key_<stream_name>.txt`; later loads require at least one remote peer.
 - Stream names must not contain `/` or `\` because they are used in the secret key filename.
 - A peer without `addresses` is accepted but logs a WARN; relays are disabled, so direct connectivity may fail.
 - Public keys may be base64url with or without padding.
@@ -173,9 +175,13 @@ streams:
 
 ## Key setup
 
-1. Add a `cluster` stream to each node's configuration and start reaction once. The plugin generates `secret_key_<stream_name>.txt` in its working directory and prints the public key.
-2. Put each node's public key and reachable address in the `nodes` list of every other node.
-3. Restart the nodes. Preserve the secret key files across restarts; replacing one changes the node identity and invalidates its configured peer entries.
+Self-filtering uses only the secret key file in the local plugin working directory. Each node must keep the secret key that produced its own public key in the shared `nodes` list.
+
+1. On each node, add a `cluster` stream with `nodes: []` and start reaction once. This empty list is accepted only while `secret_key_<stream_name>.txt` does not exist. The plugin creates the file and prints the node's public key.
+2. Stop reaction. Build one `nodes` list from all printed public keys and reachable addresses, then deploy the same list to every node. Entries matching a node's own public key are ignored; other entries become remote peers.
+3. Start all nodes. Preserve the secret key files across restarts; replacing one changes that node's identity and requires updating the shared list.
+
+If keys are generated outside reaction, install each generated secret key in the corresponding node's plugin working directory before using the shared `nodes` list. A key generated on first startup will not match a public key generated elsewhere, so that node's own entry would be treated as a peer.
 
 ## Deployment
 

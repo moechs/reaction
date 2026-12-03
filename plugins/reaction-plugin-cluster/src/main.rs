@@ -53,7 +53,8 @@ struct StreamOptions {
     /// Set to `null` to use IPv4 only.
     #[serde(default = "ipv6_unspecified")]
     bind_ipv6: Option<Ipv6Addr>,
-    /// Other nodes which are part of the cluster.
+    /// Other nodes which are part of the cluster. Empty is allowed only when
+    /// this load generates the secret key, so keys can be bootstrapped.
     nodes: Vec<NodeOption>,
     /// Max duration before we drop pending messages to a node we can't connect to.
     #[serde(serialize_with = "ser_duration", deserialize_with = "deser_duration")]
@@ -162,9 +163,13 @@ impl PluginInfo for Plugin {
                 )?;
             }
 
-            if options.nodes.is_empty() {
-                Err("At least one remote node has to be configured for a cluster")?;
-            }
+            let nodes_configured = !options.nodes.is_empty();
+            let (secret_key, key_generated) = key::secret_key(".", &stream_name).await?;
+            let own_public_key = secret_key.public();
+            eprintln!(
+                "INFO public key of this node for cluster {stream_name}: {}",
+                own_public_key.show()
+            );
 
             for node in options.nodes.into_iter() {
                 let bytes = key::key_b64_to_bytes(&node.public_key)
@@ -172,6 +177,10 @@ impl PluginInfo for Plugin {
 
                 let public_key = PublicKey::from_bytes(&bytes)
                     .map_err(|err| format!("invalid public key {}: {err}", node.public_key))?;
+
+                if public_key == own_public_key {
+                    continue;
+                }
 
                 let addrs: BTreeSet<TransportAddr> =
                     node.addresses.into_iter().map(TransportAddr::Ip).collect();
@@ -198,11 +207,15 @@ impl PluginInfo for Plugin {
                 }
             }
 
-            let secret_key = key::secret_key(".", &stream_name).await?;
-            eprintln!(
-                "INFO public key of this node for cluster {stream_name}: {}",
-                secret_key.public().show()
-            );
+            if nodes.is_empty() && !(key_generated && !nodes_configured) {
+                if !nodes_configured {
+                    Err("At least one remote node has to be configured for a cluster")?;
+                }
+                return Err(format!(
+                    "cluster stream {stream_name} has no remote nodes after ignoring its own public key"
+                )
+                .into());
+            }
 
             let (tx, rx) = mpsc::channel(1);
 

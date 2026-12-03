@@ -4,9 +4,9 @@ use assert_fs::TempDir;
 use reaction_plugin::{ActionConfig, PluginInfo, StreamConfig};
 use serde_json::json;
 
-use crate::{Plugin, tests::insert_secret_key};
+use crate::{Plugin, key::Show, tests::insert_secret_key};
 
-use super::{PUBLIC_KEY_A, TEST_MUTEX, stream_ok, stream_ok_port};
+use super::{PUBLIC_KEY_A, PUBLIC_KEY_B, PUBLIC_KEY_STREAM, TEST_MUTEX, stream_ok, stream_ok_port};
 
 #[tokio::test]
 async fn conf_stream() {
@@ -384,4 +384,142 @@ async fn conf_rejects_stream_name_with_path_separator() {
         let err = res.map(drop).unwrap_err().to_string();
         assert!(err.contains("not allowed"), "unexpected error: {err}");
     }
+}
+
+#[tokio::test]
+async fn conf_ignores_own_public_keys_in_nodes() {
+    let _lock = TEST_MUTEX.lock();
+    let dir = TempDir::new().unwrap();
+    set_current_dir(&dir).unwrap();
+    insert_secret_key().await;
+
+    let config = json!({
+        "listen_port": 2048,
+        "nodes": [
+            { "public_key": PUBLIC_KEY_STREAM },
+            { "public_key": PUBLIC_KEY_B },
+            { "public_key": PUBLIC_KEY_STREAM },
+        ],
+        "message_timeout": "30m",
+    });
+
+    let mut plugin = Plugin::default();
+    let res = plugin
+        .load_config(
+            vec![StreamConfig {
+                stream_name: "stream".into(),
+                stream_type: "cluster".into(),
+                config: config.into(),
+            }],
+            vec![],
+            vec![],
+        )
+        .await;
+
+    assert!(res.is_ok(), "{:?}", res.map(drop));
+
+    let peers: Vec<String> = plugin
+        .init
+        .get("stream")
+        .unwrap()
+        .0
+        .nodes
+        .keys()
+        .map(|key| key.show())
+        .collect();
+    assert_eq!(peers, vec![PUBLIC_KEY_B.to_string()]);
+}
+
+#[tokio::test]
+async fn conf_rejects_cluster_with_only_own_public_key() {
+    let _lock = TEST_MUTEX.lock();
+    let dir = TempDir::new().unwrap();
+    set_current_dir(&dir).unwrap();
+    insert_secret_key().await;
+
+    let config = json!({
+        "listen_port": 2048,
+        "nodes": [{ "public_key": PUBLIC_KEY_STREAM }],
+        "message_timeout": "30m",
+    });
+
+    let res = Plugin::default()
+        .load_config(
+            vec![StreamConfig {
+                stream_name: "stream".into(),
+                stream_type: "cluster".into(),
+                config: config.into(),
+            }],
+            vec![],
+            vec![],
+        )
+        .await;
+
+    let err = res.map(drop).unwrap_err().to_string();
+    assert!(
+        err.contains("no remote nodes after ignoring its own public key"),
+        "unexpected error: {err}"
+    );
+}
+
+#[tokio::test]
+async fn conf_accepts_empty_nodes_when_generating_secret_key() {
+    let _lock = TEST_MUTEX.lock();
+    let dir = TempDir::new().unwrap();
+    set_current_dir(&dir).unwrap();
+
+    let config = json!({
+        "listen_port": 2048,
+        "nodes": [],
+        "message_timeout": "30m",
+    });
+
+    let mut plugin = Plugin::default();
+    let res = plugin
+        .load_config(
+            vec![StreamConfig {
+                stream_name: "stream".into(),
+                stream_type: "cluster".into(),
+                config: config.into(),
+            }],
+            vec![],
+            vec![],
+        )
+        .await;
+
+    assert!(res.is_ok(), "{:?}", res.map(drop));
+    assert!(plugin.init.get("stream").unwrap().0.nodes.is_empty());
+    assert!(dir.path().join("secret_key_stream.txt").exists());
+}
+
+#[tokio::test]
+async fn conf_rejects_empty_nodes_when_secret_key_exists() {
+    let _lock = TEST_MUTEX.lock();
+    let dir = TempDir::new().unwrap();
+    set_current_dir(&dir).unwrap();
+    insert_secret_key().await;
+
+    let config = json!({
+        "listen_port": 2048,
+        "nodes": [],
+        "message_timeout": "30m",
+    });
+
+    let res = Plugin::default()
+        .load_config(
+            vec![StreamConfig {
+                stream_name: "stream".into(),
+                stream_type: "cluster".into(),
+                config: config.into(),
+            }],
+            vec![],
+            vec![],
+        )
+        .await;
+
+    let err = res.map(drop).unwrap_err().to_string();
+    assert!(
+        err.contains("At least one remote node has to be configured"),
+        "unexpected error: {err}"
+    );
 }

@@ -11,14 +11,15 @@ pub fn secret_key_path(dir: &str, cluster_name: &str) -> String {
     format!("{dir}/secret_key_{cluster_name}.txt")
 }
 
-pub async fn secret_key(dir: &str, cluster_name: &str) -> Result<SecretKey, String> {
+/// Loads the secret key and reports whether it was newly generated.
+pub async fn secret_key(dir: &str, cluster_name: &str) -> Result<(SecretKey, bool), String> {
     let path = secret_key_path(dir, cluster_name);
     if let Some(key) = get_secret_key(&path).await? {
-        Ok(key)
+        Ok((key, false))
     } else {
         let key = SecretKey::generate();
         set_secret_key(&path, &key).await?;
-        Ok(key)
+        Ok((key, true))
     }
 }
 
@@ -102,7 +103,8 @@ mod tests {
     use tokio::fs::read_to_string;
 
     use crate::key::{
-        get_secret_key, key_b64_to_bytes, key_bytes_to_b64, secret_key_path, set_secret_key,
+        get_secret_key, key_b64_to_bytes, key_bytes_to_b64, secret_key, secret_key_path,
+        set_secret_key,
     };
 
     #[test]
@@ -193,5 +195,24 @@ mod tests {
         let read_file = read_to_string(&path).await;
         assert!(read_file.is_ok());
         assert_eq!(read_file.unwrap(), key_bytes_to_b64(&key.to_bytes()));
+    }
+
+    #[tokio::test]
+    async fn secret_key_reports_generated_and_existing_key() {
+        let tmp_dir = TempDir::new().unwrap();
+        let tmp_dir_str = tmp_dir.to_str().unwrap();
+
+        let (key, generated) = secret_key(tmp_dir_str, "stream").await.unwrap();
+        assert!(generated);
+        assert_eq!(
+            read_to_string(secret_key_path(tmp_dir_str, "stream"))
+                .await
+                .unwrap(),
+            key_bytes_to_b64(&key.to_bytes())
+        );
+
+        let (existing_key, generated) = secret_key(tmp_dir_str, "stream").await.unwrap();
+        assert!(!generated);
+        assert_eq!(key.to_bytes(), existing_key.to_bytes());
     }
 }

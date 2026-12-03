@@ -1,5 +1,9 @@
 ## Changelog
 
+## Unreleased
+
+- Ignore the local node's public key in cluster node lists, allowing all nodes to share the same configuration. An empty `nodes` list is accepted only for the first load that generates a secret key, so keys can be bootstrapped without placeholder peers.
+
 ## v3.3.0
 
 - Include `reaction-plugin-cluster` in the published image and release packages, and document its configuration and hostfw integration.
