@@ -9,7 +9,7 @@ This document describes the stable runtime and configuration contracts of reacti
 - Configuration files load without a version field or schema migration.
 - In a configuration directory, files are loaded in filename order. Named second-level objects (`plugins.<name>`, `patterns.<name>`, `streams.<name>`) are replaced as a whole by later files; deeper objects such as a stream's `filters` are not merged. `start` and `stop` lists are appended in file order, and top-level scalars keep their merge rules.
 - CLI commands, JSON output, exit codes and the Unix-socket protocol keep stable shapes.
-- Plugins and their configuration use the existing plugin protocol.
+- Plugins and their configuration use the existing plugin protocol. Startup failures close or terminate every plugin process launched before the failure.
 - Legacy databases are read and migrated in place; unexpired pending triggers are restored and their action counts are reset to the full non-`oneshot` action set, matching v2 startup behavior.
 - Persisted matches whose value count differs from the current filter's pattern count are dropped with a WARN. Matches with the same value count but changed pattern semantics are interpreted with the current definition.
 - `flush`, `onexit`, `oneshot`, `duplicate`, `retry`, ignore rules and startup restoration keep their documented semantics.
@@ -35,7 +35,7 @@ On shutdown the actor processes queued messages before closing the database. tre
 
 `ActionScheduler` owns timer registration, action admission and shutdown-token ownership. Its command channel has capacity 256. Command actions take the `concurrency` permit; plugin actions use the plugin send path and do not wait for completion.
 
-`Flush` and `CancelOnShutdown` cancel pending timers. `Shutdown` cancels pending timers except `onexit` actions and closes the scheduler after admitted actions are tracked by the shutdown token.
+`Flush` cancels pending timers whose match satisfies the requested pattern filters; without pattern filters it cancels all pending timers for the selected filter. `CancelOnShutdown` and `Shutdown` cancel pending timers except `onexit` actions; `Shutdown` also closes the scheduler after admitted actions are tracked by the shutdown token.
 
 ### Time injection
 

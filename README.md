@@ -150,13 +150,13 @@ local banFor(time) = {
 
 ### Database
 
-The embedded database defaults to `/var/lib/reaction` and can be relocated with the `state_directory` config option. Runtime files such as the client socket and database lock default to `/run/reaction` and can be relocated with `runtime_directory`.
+The embedded database defaults to `/var/lib/reaction` and can be relocated with the `state_directory` config option. Runtime files such as the client socket and database lock default to `/run/reaction` and can be relocated with `runtime_directory`. A database task failure shuts the daemon down with exit code 1.
 
 ### CLI
 
 - `reaction start` runs the server
 - `reaction show` shows pending actions (ie. current bans)
-- `reaction flush` runs pending actions immediately (ie. clears bans)
+- `reaction flush` runs pending actions immediately (ie. clears bans); pattern arguments limit both flushed state and pending actions to matching items
 - `reaction trigger` manually triggers a filter (ie. runs a custom ban)
 - `reaction rotate` rotates the state database
 - `reaction test-regex` tests regexes against sample lines

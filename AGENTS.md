@@ -30,7 +30,7 @@ Repository features:
 ### Plugin API
 
 - `plugins/reaction-plugin/`: shared plugin API and helpers (`shutdown.rs`, `time.rs`, `merge.rs`, `line.rs`).
-- Lifecycle: `manifest` → `load_config` (validation only) → `start` → `close`. An error in `start` aborts reaction startup.
+- Lifecycle: `manifest` → `load_config` (validation only) → `start` → `close`. An error in `start` aborts reaction startup. If startup fails after a plugin is launched, the daemon closes or terminates it before exiting.
 - `load_config` returns one `remoc::rch::mpsc::Receiver<Line>` per stream; `Line = (String, Duration since UNIX epoch)`.
 - Plugin streams have no `eof`/restart handling in core. The plugin keeps senders alive until `close` and owns reconnection logic.
 - A line's `Duration` is the filter's current time, used by `retryperiod` and scheduled actions. `timestamp: receive` is the default for this reason.

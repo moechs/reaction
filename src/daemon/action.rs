@@ -5,10 +5,11 @@ use std::{
 };
 
 use reaction_plugin::{ActionImpl, shutdown::ShutdownToken};
+use regex::Regex;
 use tokio::sync::{Semaphore, mpsc, oneshot};
 use tracing::{Level, debug, enabled, error, info};
 
-use crate::concepts::{Action, Filter, Match, Time};
+use crate::concepts::{Action, Filter, Match, Pattern, Time};
 
 use super::{
     filter::owner::{OwnerMessage, OwnerSender},
@@ -39,6 +40,7 @@ enum SchedulerMessage {
     },
     Flush {
         filter: &'static Filter,
+        patterns: BTreeMap<Arc<Pattern>, Regex>,
     },
     CancelOnShutdown,
     Shutdown,
@@ -52,7 +54,12 @@ enum SchedulerMessage {
     },
 }
 
-type PendingTimer = (u64, bool, oneshot::Sender<()>);
+struct PendingTimer {
+    id: u64,
+    on_exit: bool,
+    match_: Match,
+    cancel: oneshot::Sender<()>,
+}
 
 impl ActionSchedulerHandle {
     pub(crate) async fn schedule(
@@ -101,8 +108,18 @@ impl ActionSchedulerHandle {
         }
     }
 
-    pub(crate) async fn flush(&self, filter: &'static Filter) {
-        let _ = self.tx.send(SchedulerMessage::Flush { filter }).await;
+    pub(crate) async fn flush(
+        &self,
+        filter: &'static Filter,
+        patterns: &BTreeMap<Arc<Pattern>, Regex>,
+    ) {
+        let _ = self
+            .tx
+            .send(SchedulerMessage::Flush {
+                filter,
+                patterns: patterns.clone(),
+            })
+            .await;
     }
 
     pub(crate) async fn cancel_on_shutdown(&self) {
@@ -155,7 +172,7 @@ impl ActionScheduler {
                     t,
                     shutdown,
                 } => self.execute(action, m, t, shutdown),
-                SchedulerMessage::Flush { filter } => self.flush(filter),
+                SchedulerMessage::Flush { filter, patterns } => self.flush(filter, &patterns),
                 SchedulerMessage::CancelOnShutdown => self.cancel_non_onexit_timers(),
                 SchedulerMessage::Shutdown => {
                     self.shutting_down = true;
@@ -163,7 +180,7 @@ impl ActionScheduler {
                 }
                 SchedulerMessage::TimerFinished { label, id } => {
                     if let Some(timers) = self.pending.get_mut(&label) {
-                        timers.retain(|(timer_id, _, _)| *timer_id != id);
+                        timers.retain(|timer| timer.id != id);
                     }
                 }
                 #[cfg(test)]
@@ -199,7 +216,12 @@ impl ActionScheduler {
         self.pending
             .entry(label.clone())
             .or_default()
-            .push((id, action.on_exit, cancel_tx));
+            .push(PendingTimer {
+                id,
+                on_exit: action.on_exit,
+                match_: m.clone(),
+                cancel: cancel_tx,
+            });
 
         let timer = self.timer.clone();
         let scheduler_tx = self.tx.clone();
@@ -242,20 +264,40 @@ impl ActionScheduler {
         exec_now(self.exec_limit.clone(), shutdown, action, action_impl, m, t);
     }
 
-    fn flush(&mut self, filter: &'static Filter) {
+    fn flush(&mut self, filter: &'static Filter, patterns: &BTreeMap<Arc<Pattern>, Regex>) {
         let label = format!("{}.{}", filter.stream_name, filter.name);
-        if let Some(timers) = self.pending.remove(&label) {
-            for (_, _, cancel) in timers {
-                drop(cancel);
-            }
+        let Some(timers) = self.pending.get_mut(&label) else {
+            return;
+        };
+
+        let cancelled: Vec<_> = timers
+            .iter()
+            .enumerate()
+            .filter_map(|(index, timer)| {
+                match_matches_patterns(&timer.match_, filter, patterns).then_some(index)
+            })
+            .collect();
+        for index in cancelled.into_iter().rev() {
+            drop(timers.remove(index).cancel);
         }
     }
 
     fn cancel_non_onexit_timers(&mut self) {
         for timers in self.pending.values_mut() {
-            timers.retain(|(_, on_exit, _)| *on_exit);
+            timers.retain(|timer| timer.on_exit);
         }
     }
+}
+
+pub(crate) fn match_matches_patterns(
+    m: &Match,
+    filter: &Filter,
+    patterns: &BTreeMap<Arc<Pattern>, Regex>,
+) -> bool {
+    m.iter()
+        .zip(filter.patterns.as_ref())
+        .filter_map(|(value, pattern)| patterns.get(pattern.as_ref()).map(|regex| (value, regex)))
+        .all(|(value, regex)| regex.is_match(value))
 }
 
 fn action_label(action: &Action) -> String {
@@ -396,7 +438,11 @@ mod tests {
     use std::time::Duration;
 
     use reaction_plugin::shutdown::ShutdownController;
-    use tokio::time::{sleep, timeout};
+    use regex::Regex;
+    use tokio::{
+        sync::watch,
+        time::{sleep, timeout},
+    };
 
     use crate::{
         concepts::{Action, Filter, Pattern},
@@ -414,6 +460,16 @@ mod tests {
             name: "f1".into(),
             ..Default::default()
         }))
+    }
+
+    fn patterned_filter() -> (&'static Filter, Arc<Pattern>) {
+        let pattern = Arc::new(Pattern::new("az", "[a-z]+").unwrap());
+        let filter = Box::leak(Box::new(Filter::from_name_and_patterns(
+            "s1",
+            "f1",
+            vec![pattern.as_ref().clone()],
+        )));
+        (filter, pattern)
     }
 
     fn delayed_action() -> &'static Action {
@@ -443,7 +499,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn flush_cancels_pending_timers() {
+    async fn flush_without_patterns_cancels_all_pending_timers() {
         let filter = test_filter();
         let action = delayed_action();
         let (owner_tx, mut owner_rx) = owner_channel();
@@ -466,10 +522,62 @@ mod tests {
                 shutdown.token(),
             )
             .await;
-        scheduler.flush(filter).await;
+        scheduler.flush(filter, &BTreeMap::new()).await;
 
         let result = timeout(Duration::from_millis(20), owner_rx.recv()).await;
         assert!(matches!(result, Err(_) | Ok(None)));
+    }
+
+    #[tokio::test]
+    async fn flush_cancels_only_timers_matching_requested_patterns() {
+        let (filter, pattern) = patterned_filter();
+        let action = delayed_action();
+        let (fire_tx, fire_rx) = watch::channel(false);
+        let timer = Timer::with(move |_| {
+            let mut fire_rx = fire_rx.clone();
+            Box::pin(async move {
+                loop {
+                    if *fire_rx.borrow() {
+                        break;
+                    }
+                    fire_rx.changed().await.expect("timer gate stays open");
+                }
+            })
+        });
+        let (owner_tx, mut owner_rx) = owner_channel();
+        let scheduler = spawn_action_scheduler(None, TimeSource::default(), timer, BTreeMap::new());
+        let shutdown = ShutdownController::new();
+
+        let now = Time::from_nanos(1);
+        for value in ["one", "two"] {
+            scheduler
+                .schedule(
+                    action,
+                    vec![value.into()],
+                    now,
+                    now,
+                    owner_tx.clone(),
+                    shutdown.token(),
+                )
+                .await;
+        }
+
+        let patterns = BTreeMap::from([(pattern, Regex::new("^one$").unwrap())]);
+        scheduler.flush(filter, &patterns).await;
+        scheduler.now().await;
+        fire_tx.send(true).unwrap();
+
+        let message = timeout(Duration::from_millis(50), owner_rx.recv())
+            .await
+            .expect("unrelated timer fires")
+            .expect("owner channel stays open");
+        assert!(
+            matches!(&message, OwnerMessage::TimerExpired { m, .. } if m == &vec!["two".to_string()])
+        );
+        assert!(matches!(
+            timeout(Duration::from_millis(20), owner_rx.recv()).await,
+            Err(_) | Ok(None)
+        ));
     }
 
     #[tokio::test]

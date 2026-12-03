@@ -3,7 +3,10 @@ use std::{env::set_current_dir, time::Duration};
 use assert_fs::TempDir;
 use reaction_plugin::{ActionConfig, Exec, PluginInfo, StreamConfig};
 use serde_json::json;
-use tokio::{fs, time::timeout};
+use tokio::{
+    fs,
+    time::{sleep, timeout},
+};
 use treedb::time::now;
 
 use crate::{
@@ -229,6 +232,59 @@ async fn two_nodes_simultaneous_startup() {
             }
         }
     }
+}
+
+#[tokio::test]
+async fn receive_only_node_keeps_running() {
+    let _lock = TEST_MUTEX.lock();
+    let dir = TempDir::new().unwrap();
+    set_current_dir(&dir).unwrap();
+
+    let nodes = &POOL[0..2];
+
+    let dir_a = TempDir::new().unwrap();
+    set_current_dir(&dir_a).unwrap();
+    let mut plugin_a = Plugin::default();
+    let (stream_a, action_a) = stream_action("a", 0, nodes).await;
+    let (_, mut actions_a) = plugin_a
+        .load_config(vec![stream_a], vec![action_a], vec![])
+        .await
+        .unwrap();
+    plugin_a.start().await.unwrap();
+    let action_a = actions_a.remove(0);
+
+    let dir_b = TempDir::new().unwrap();
+    set_current_dir(&dir_b).unwrap();
+    let mut plugin_b = Plugin::default();
+    let (stream_b, _) = stream_action("b", 1, nodes).await;
+    let (mut streams_b, actions_b) = plugin_b
+        .load_config(vec![stream_b], vec![], vec![])
+        .await
+        .unwrap();
+    assert!(actions_b.is_empty());
+    plugin_b.start().await.unwrap();
+    let mut stream_b = streams_b.remove(0);
+
+    sleep(Duration::from_millis(200)).await;
+
+    let time = now().into();
+    action_a
+        .tx
+        .send(Exec {
+            match_: vec!["test1".into()],
+            time,
+        })
+        .await
+        .unwrap();
+
+    let received = timeout(Duration::from_secs(5), stream_b.stream.recv())
+        .await
+        .expect("receive-only node stayed running")
+        .expect("stream stayed open");
+    assert_eq!(received, Some(("from a: test1".into(), time)));
+
+    plugin_a.close().await.unwrap();
+    plugin_b.close().await.unwrap();
 }
 
 #[tokio::test]

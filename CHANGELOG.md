@@ -4,6 +4,10 @@
 
 - Include `reaction-plugin-cluster` in the published image and release packages, and document its configuration and hostfw integration.
 - Reject duplicate cluster peers, reused listen ports and path separators in cluster stream names; accept base64url cluster keys without padding.
+- Fix receive-only cluster nodes so they stay running when no `cluster_send` action is configured.
+- Fix startup failure cleanup so launched plugins are closed or terminated before reaction exits.
+- Fix pattern-scoped `flush` so pending actions for non-matching matches remain scheduled.
+- Fix the daemon exit code so a database task failure exits with status 1 instead of 0.
 - Fix the Compose example to run with host networking and `NET_ADMIN`, without the explicit user, capability-drop, no-new-privileges and stop grace period settings.
 
 ## v3.2.1
