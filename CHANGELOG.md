@@ -1,6 +1,6 @@
 ## Changelog
 
-## Unreleased
+## v3.3.1
 
 - Ignore the local node's public key in cluster node lists, allowing all nodes to share the same configuration. An empty `nodes` list is accepted only for the first load that generates a secret key, so keys can be bootstrapped without placeholder peers.
 
