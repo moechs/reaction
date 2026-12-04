@@ -10,7 +10,7 @@ This repository is a fork of [reaction](https://framagit.org/ppom/reaction), mai
 
 This fork adds three input plugins and a host firewall action plugin:
 
-- `reaction-plugin-container`: feeds stdout/stderr from running containers into reaction streams via the Docker Engine API. See [`plugins/reaction-plugin-container/README.md`](plugins/reaction-plugin-container/README.md).
+- `reaction-plugin-container`: feeds stdout/stderr from running containers into reaction streams via the Docker Engine API or Podman's Docker-compatible API. See [`plugins/reaction-plugin-container/README.md`](plugins/reaction-plugin-container/README.md).
 - `reaction-plugin-file`: follows text files and glob patterns, handling rotation, truncation and start position without an external `tail` process. See [`plugins/reaction-plugin-file/README.md`](plugins/reaction-plugin-file/README.md).
 - `reaction-plugin-syslog`: receives syslog messages over UDP or TCP and feeds them into reaction streams. See [`plugins/reaction-plugin-syslog/README.md`](plugins/reaction-plugin-syslog/README.md).
 - `reaction-plugin-hostfw`: owns one nftables table, manages IP lists and file watchers, and provides host firewall ban/unban actions. See [`plugins/reaction-plugin-hostfw/README.md`](plugins/reaction-plugin-hostfw/README.md).

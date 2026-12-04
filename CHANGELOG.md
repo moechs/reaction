@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Add an explicit `podman` stream type to `reaction-plugin-container`. It reuses Podman's Docker-compatible API, accepts `remove` alongside Docker's `destroy` event and resolves rootless/rootful sockets. Existing `docker` configuration remains compatible.
+- Detect the plugin's own container from both Docker and Podman `/proc/self/mountinfo` layouts.
 - Move the full Docker Compose example combining `container`, `hostfw` and `cluster` into `docs/DEPLOYMENT_EXAMPLE.md`, and document the container-specific settings and cluster bootstrap steps.
 
 ## v3.3.1

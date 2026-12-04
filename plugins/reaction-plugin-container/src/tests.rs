@@ -20,6 +20,7 @@ fn stream(name: &str, stream_type: &str, options: serde_json::Value) -> StreamCo
 async fn manifest() {
     let manifest = Plugin::default().manifest().await.unwrap();
     assert!(manifest.streams.contains("docker"));
+    assert!(manifest.streams.contains("podman"));
     assert!(manifest.actions.is_empty());
 }
 
@@ -34,10 +35,21 @@ async fn config_errors() {
             .await
             .is_ok()
     );
+    // podman is an explicit alias of the Docker-compatible backend
+    assert!(
+        Plugin::default()
+            .load_config(
+                vec![stream("s", "podman", json!({"match": {"names": ["web"]}}))],
+                vec![],
+                vec![]
+            )
+            .await
+            .is_ok()
+    );
     // unknown stream type
     assert!(
         Plugin::default()
-            .load_config(vec![stream("s", "podman", json!({}))], vec![], vec![])
+            .load_config(vec![stream("s", "virtual", json!({}))], vec![], vec![])
             .await
             .is_err()
     );
@@ -70,6 +82,8 @@ async fn config_errors() {
         json!({"reconnect_delay": "0s"}),
         json!({"docker": {"host": "ssh://x"}}),
         json!({"docker": {"nope": 1}}),
+        json!({"podman": {"host": "ssh://x"}}),
+        json!({"podman": {"nope": 1}}),
     ] {
         assert!(
             Plugin::default()
@@ -105,6 +119,22 @@ async fn start_fails_when_docker_is_unreachable() {
             vec![stream("s", "docker", json!({"match": {"names": ["web"]}}))],
             vec![],
             vec![json!({"docker": {"host": host}}).into()],
+        )
+        .await
+        .unwrap();
+    assert!(plugin.start().await.is_err());
+}
+
+#[tokio::test]
+async fn start_fails_when_podman_is_unreachable() {
+    let dir = tempfile::tempdir().unwrap();
+    let host = format!("unix://{}/missing.sock", dir.path().display());
+    let mut plugin = Plugin::default();
+    plugin
+        .load_config(
+            vec![stream("s", "podman", json!({"match": {"names": ["web"]}}))],
+            vec![],
+            vec![json!({"podman": {"host": host}}).into()],
         )
         .await
         .unwrap();
@@ -324,6 +354,141 @@ async fn docker_event_stream_reconnects() {
     plugin.close().await.unwrap();
 }
 
+#[tokio::test]
+async fn podman_follow_handles_podman_event_names() {
+    let dir = tempfile::tempdir().unwrap();
+    let socket = dir.path().join("podman.sock");
+    let docker = mock::MockDocker::serve(&socket);
+
+    let web = docker.add("web", &[], true);
+    docker.log(&web, 1, mock::ts(1), "hello");
+
+    let mut plugin = Plugin::default();
+    let (mut streams, _) = plugin
+        .load_config(
+            vec![stream("s", "podman", json!({"match": {"names": ["web"]}}))],
+            vec![],
+            vec![
+                json!({
+                    "podman": {"host": format!("unix://{}", socket.display())},
+                    "reconnect_delay": "50ms",
+                })
+                .into(),
+            ],
+        )
+        .await
+        .unwrap();
+    plugin.start().await.unwrap();
+    let mut s = streams.pop().unwrap();
+    assert_eq!(recv(&mut s).await.0, "hello");
+
+    // Podman's compat API translates its internal `died` to `die`.
+    docker.set_running(&web, false);
+    docker.drop_logs(&web);
+    docker.podman_event("died", &web);
+    tokio::time::sleep(Duration::from_millis(200)).await;
+
+    // Podman reports removal as `remove`, not Docker's `destroy`. The event
+    // clears the cursor, so reusing the ID with an older line delivers it.
+    docker.podman_event("remove", &web);
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    docker.add_with_id(&web, "web", &[], true);
+    docker.log(&web, 1, mock::ts(0), "after remove");
+    docker.event("start", &web);
+    assert_eq!(recv(&mut s).await.0, "after remove");
+
+    plugin.close().await.unwrap();
+}
+
+#[tokio::test]
+async fn docker_and_podman_streams_run_together() {
+    let dir = tempfile::tempdir().unwrap();
+    let docker_socket = dir.path().join("docker.sock");
+    let podman_socket = dir.path().join("podman.sock");
+    let docker = mock::MockDocker::serve(&docker_socket);
+    let podman = mock::MockDocker::serve(&podman_socket);
+
+    let docker_web = docker.add("web", &[], true);
+    docker.log(&docker_web, 1, mock::ts(1), "from docker");
+    let podman_web = podman.add("web", &[], true);
+    podman.log(&podman_web, 1, mock::ts(1), "from podman");
+
+    let mut plugin = Plugin::default();
+    let (mut streams, _) = plugin
+        .load_config(
+            vec![
+                stream("d", "docker", json!({"match": {"names": ["web"]}})),
+                stream("p", "podman", json!({"match": {"names": ["web"]}})),
+            ],
+            vec![],
+            vec![
+                json!({
+                    "docker": {"host": format!("unix://{}", docker_socket.display())},
+                    "podman": {"host": format!("unix://{}", podman_socket.display())},
+                })
+                .into(),
+            ],
+        )
+        .await
+        .unwrap();
+    plugin.start().await.unwrap();
+
+    let mut podman_stream = streams.pop().unwrap();
+    let mut docker_stream = streams.pop().unwrap();
+    assert_eq!(recv(&mut docker_stream).await.0, "from docker");
+    assert_eq!(recv(&mut podman_stream).await.0, "from podman");
+
+    plugin.close().await.unwrap();
+}
+
+#[tokio::test]
+async fn wait_for_runtime_retries_each_backend_independently() {
+    let dir = tempfile::tempdir().unwrap();
+    let docker_socket = dir.path().join("docker.sock");
+    let podman_socket = dir.path().join("podman.sock");
+    let docker = mock::MockDocker::serve(&docker_socket);
+    let podman = mock::MockDocker::serve(&podman_socket);
+    podman.set_ready(false);
+
+    let docker_web = docker.add("web", &[], true);
+    docker.log(&docker_web, 1, mock::ts(1), "docker ready");
+    let podman_web = podman.add("web", &[], true);
+
+    let mut plugin = Plugin::default();
+    let (mut streams, _) = plugin
+        .load_config(
+            vec![
+                stream("d", "docker", json!({"match": {"names": ["web"]}})),
+                stream("p", "podman", json!({"match": {"names": ["web"]}})),
+            ],
+            vec![],
+            vec![
+                json!({
+                    "docker": {"host": format!("unix://{}", docker_socket.display())},
+                    "podman": {"host": format!("unix://{}", podman_socket.display())},
+                    "wait_for_runtime": true,
+                    "reconnect_delay": "50ms",
+                })
+                .into(),
+            ],
+        )
+        .await
+        .unwrap();
+    plugin.start().await.unwrap();
+
+    let mut podman_stream = streams.pop().unwrap();
+    let mut docker_stream = streams.pop().unwrap();
+    assert_eq!(recv(&mut docker_stream).await.0, "docker ready");
+    assert_silent(&mut podman_stream).await;
+
+    podman.set_ready(true);
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    podman.log(&podman_web, 1, mock::ts(2), "podman ready");
+    assert_eq!(recv(&mut podman_stream).await.0, "podman ready");
+
+    plugin.close().await.unwrap();
+}
+
 /// Minimal in-process Docker Engine API mock.
 mod mock {
     use std::{
@@ -431,8 +596,24 @@ mod mock {
         pub fn add(&self, name: &str, labels: &[(&str, &str)], running: bool) -> String {
             let mut containers = self.containers.lock().unwrap();
             let id = format!("{:0>64x}", containers.len() + 1);
+            Self::insert(&mut containers, &id, name, labels, running);
+            id
+        }
+
+        pub fn add_with_id(&self, id: &str, name: &str, labels: &[(&str, &str)], running: bool) {
+            let mut containers = self.containers.lock().unwrap();
+            Self::insert(&mut containers, id, name, labels, running);
+        }
+
+        fn insert(
+            containers: &mut BTreeMap<String, Container>,
+            id: &str,
+            name: &str,
+            labels: &[(&str, &str)],
+            running: bool,
+        ) {
             containers.insert(
-                id.clone(),
+                id.to_string(),
                 Container {
                     name: name.into(),
                     labels: labels
@@ -443,7 +624,6 @@ mod mock {
                     logs: vec![],
                 },
             );
-            id
         }
 
         /// Append a line to the container's history and to live followers.
@@ -491,6 +671,20 @@ mod mock {
         }
 
         pub fn event(&self, action: &str, id: &str) {
+            self.send_event(action, id);
+        }
+
+        /// Emit an event as Podman's Docker-compat API would: `died` becomes
+        /// `die`, while `remove` is left as-is.
+        pub fn podman_event(&self, action: &str, id: &str) {
+            let action = match action {
+                "died" => "die",
+                other => other,
+            };
+            self.send_event(action, id);
+        }
+
+        fn send_event(&self, action: &str, id: &str) {
             let event = json!({
                 "Type": "container",
                 "Action": action,
@@ -515,7 +709,7 @@ mod mock {
                 .unwrap_or("")
                 .split('&')
                 .filter_map(|kv| kv.split_once('='))
-                .map(|(k, v)| (k.to_string(), v.to_string()))
+                .map(|(k, v)| (url_decode(k), url_decode(v)))
                 .collect();
             let segments: Vec<&str> = path.trim_matches('/').split('/').collect();
 
@@ -552,7 +746,7 @@ mod mock {
                     }
                 }
                 ["containers", id, "logs"] => self.logs(id, &query),
-                ["events"] => self.events(),
+                ["events"] => self.events(&query),
                 _ => not_found(),
             }
         }
@@ -609,15 +803,50 @@ mod mock {
                 .unwrap()
         }
 
-        fn events(&self) -> Response<Body> {
+        fn events(&self, query: &BTreeMap<String, String>) -> Response<Body> {
+            let filters: serde_json::Value = query
+                .get("filters")
+                .and_then(|raw| serde_json::from_str(raw).ok())
+                .unwrap_or_else(|| json!({}));
+            let wanted: Vec<String> = filters
+                .get("event")
+                .and_then(|events| events.as_array())
+                .map(|events| {
+                    events
+                        .iter()
+                        .filter_map(|event| event.as_str().map(str::to_string))
+                        .collect()
+                })
+                .unwrap_or_default();
+
             let rx = self.signals.subscribe();
-            let body = stream::unfold(rx, |mut rx| async move {
-                loop {
-                    match rx.recv().await {
-                        Ok(Signal::Event(event)) => return Some((Bytes::from(event), rx)),
-                        Ok(Signal::DropEvents) => return None,
-                        Ok(_) => {}
-                        Err(_) => return None,
+            let body = stream::unfold(rx, move |mut rx| {
+                let wanted = wanted.clone();
+                async move {
+                    loop {
+                        match rx.recv().await {
+                            Ok(Signal::Event(event)) => {
+                                let action =
+                                    serde_json::from_slice::<serde_json::Value>(event.as_bytes())
+                                        .ok()
+                                        .and_then(|value| {
+                                            value
+                                                .get("Action")
+                                                .and_then(|a| a.as_str())
+                                                .map(str::to_string)
+                                        });
+                                if wanted.is_empty()
+                                    || action
+                                        .as_deref()
+                                        .is_some_and(|action| wanted.iter().any(|w| w == action))
+                                {
+                                    return Some((Bytes::from(event), rx));
+                                }
+                            }
+                            Ok(Signal::DropEvents) => return None,
+                            Ok(_) => {}
+                            Err(_) => return None,
+                        }
                     }
                 }
             })
@@ -627,6 +856,36 @@ mod mock {
                 .body(BodyExt::boxed_unsync(StreamBody::new(body)))
                 .unwrap()
         }
+    }
+
+    fn url_decode(input: &str) -> String {
+        let bytes = input.as_bytes();
+        let mut decoded = Vec::with_capacity(bytes.len());
+        let mut index = 0;
+        while index < bytes.len() {
+            match bytes[index] {
+                b'%' if index + 2 < bytes.len() => {
+                    let high = (bytes[index + 1] as char).to_digit(16);
+                    let low = (bytes[index + 2] as char).to_digit(16);
+                    if let (Some(high), Some(low)) = (high, low) {
+                        decoded.push((high * 16 + low) as u8);
+                        index += 3;
+                    } else {
+                        decoded.push(bytes[index]);
+                        index += 1;
+                    }
+                }
+                b'+' => {
+                    decoded.push(b' ');
+                    index += 1;
+                }
+                byte => {
+                    decoded.push(byte);
+                    index += 1;
+                }
+            }
+        }
+        String::from_utf8_lossy(&decoded).into_owned()
     }
 
     fn text(status: StatusCode, body: &'static str) -> Response<Body> {

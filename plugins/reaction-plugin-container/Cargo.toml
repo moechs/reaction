@@ -1,17 +1,19 @@
 [package]
 name = "reaction-plugin-container"
-description = "Container log stream plugin for reaction (Docker)"
+description = "Container log stream plugin for reaction (Docker, Podman)"
 version = "0.1.0"
 edition = "2024"
 license = "AGPL-3.0"
 repository = "https://github.com/moechs/reaction"
-keywords = ["security", "docker", "containers", "logs", "monitoring"]
+keywords = ["security", "docker", "podman", "containers", "logs"]
 default-run = "reaction-plugin-container"
 
 [features]
-default = ["docker"]
+default = ["docker", "podman"]
 # Docker Engine API backend (stream type `docker`).
 docker = ["dep:bollard", "dep:chrono"]
+# Podman backend using its Docker-compatible API (stream type `podman`).
+podman = ["docker"]
 
 [dependencies]
 tokio = { workspace = true, features = ["rt-multi-thread", "macros", "time", "sync"] }
@@ -26,6 +28,7 @@ bollard = { version = "0.21.1", default-features = false, features = ["http", "p
 
 [dev-dependencies]
 chrono.workspace = true
+tokio = { workspace = true, features = ["net"] }
 tempfile.workspace = true
 hyper = { version = "1", features = ["server", "http1"] }
 hyper-util = { version = "0.1", features = ["tokio"] }

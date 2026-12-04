@@ -1,6 +1,7 @@
 //! reaction-plugin-container: feed reaction streams with container logs.
 //!
-//! Streams select containers by name or label through the Docker Engine API.
+//! Streams select containers by name or label through runtime backends
+//! (Docker Engine API and Podman's Docker-compatible API).
 
 // Without any backend feature the core is compiled but unused.
 #![cfg_attr(not(feature = "docker"), allow(dead_code, unused))]
