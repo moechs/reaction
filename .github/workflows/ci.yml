@@ -44,5 +44,8 @@ jobs:
       - name: Build release binaries
         run: cargo build --locked --release --workspace
 
+      - name: Check Makefile install_all target
+        run: tests/makefile_install_test.sh
+
       - name: Check persistence failure policy
         run: tests/failure_policy_test.sh

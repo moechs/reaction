@@ -25,7 +25,7 @@ The published image also includes these upstream plugins:
 
 The daemon runtime is organized around explicit ownership boundaries: each filter's state is owned by a single task, database writes are serialized by one persistence actor, and delayed actions are admitted through a central scheduler. This removes lock-holding across asynchronous writes, makes time-dependent behavior deterministically testable with injected clocks and timers, and gives persistence failures stable diagnostic events. Configuration directories apply filename-ordered replacement for named objects, so environment-specific overrides can live in separate files; see [`docs/RUNTIME_CONTRACT.md`](docs/RUNTIME_CONTRACT.md).
 
-🚧 This program hasn't received external security audit yet. However, it already works well on many servers 🚧
+Review configuration and privileges carefully before production deployment.
 
 ## Installation
 
@@ -33,7 +33,7 @@ The daemon runtime is organized around explicit ownership boundaries: each filte
 
 Prebuilt multi-architecture images are available on Docker Hub as [`moechs/reaction`](https://hub.docker.com/r/moechs/reaction). See [`docker-compose.example.yml`](./docker-compose.example.yml) for a minimal deployment example and [`docs/DEPLOYMENT_EXAMPLE.md`](docs/DEPLOYMENT_EXAMPLE.md) for a full Docker Compose configuration combining `container`, `hostfw` and `cluster`; host firewall deployment notes are in [`plugins/reaction-plugin-hostfw/README.md`](plugins/reaction-plugin-hostfw/README.md).
 
-Firewall plugins require host networking and `CAP_NET_ADMIN`. Plugins running inside containers must set `systemd: false` because `run0` is unavailable.
+Firewall plugins require host networking and `CAP_NET_ADMIN`. When `iptables` or `ip6tables` are installed, they must use the `nf_tables` backend. Plugins running inside containers must set `systemd: false` because `run0` is unavailable.
 
 ### From source
 
@@ -41,17 +41,18 @@ The Rust toolchain is pinned in `rust-toolchain.toml`; `rustup` is the recommend
 
 ```shell
 make
-make install
+make install          # daemon only
+make install_all      # daemon and all bundled plugins
 make install_systemd
 ```
 
-See the [`Makefile`](./Makefile) for details.
+`make install` keeps its existing daemon-only behavior. Use `make install_all` when configuring bundled plugins. See the [`Makefile`](./Makefile) for details.
 
 ## Configuration
 
-YAML and [JSONnet](https://jsonnet.org/) are supported; both are extensions of JSON, so JSON is supported as well.
+`.yml`, `.yaml`, `.json` and [`.jsonnet`](https://jsonnet.org/) files are supported.
 
-Configuration files are loaded from `/etc/reaction` by default. See [`config/example.yml`](./config/example.yml), [`config/example.jsonnet`](./config/example.jsonnet) and [`config/README.md`](./config/README.md) for format notes and examples. The [project wiki](https://reaction.ppom.me/intro/) covers configuration concepts; fork-specific runtime behavior is documented in [`docs/RUNTIME_CONTRACT.md`](docs/RUNTIME_CONTRACT.md). The minimal examples below are environment-neutral; container-specific settings are described under [Container image](#container-image).
+Configuration files are loaded from `/etc/reaction` by default. They must not be accessible by group or others (`chmod 600` is typical); when reaction runs as root, they must be owned by root. See [`config/example.yml`](./config/example.yml), [`config/example.jsonnet`](./config/example.jsonnet) and [`config/README.md`](./config/README.md) for format notes and examples. The [project wiki](https://reaction.ppom.me/intro/) covers configuration concepts; fork-specific runtime behavior is documented in [`docs/RUNTIME_CONTRACT.md`](docs/RUNTIME_CONTRACT.md). The minimal examples below are environment-neutral; container-specific settings are described under [Container image](#container-image).
 
 This minimal example (ipv4 only) shows what's needed to prevent brute force attacks on an ssh server:
 
@@ -163,7 +164,7 @@ The embedded database defaults to `/var/lib/reaction` and can be relocated with 
 - `reaction start` runs the server
 - `reaction show` shows pending actions (ie. current bans)
 - `reaction flush` runs pending actions immediately (ie. clears bans); pattern arguments limit both flushed state and pending actions to matching items
-- `reaction trigger` manually triggers a filter (ie. runs a custom ban)
+- `reaction trigger <STREAM.FILTER> [NAME=PATTERN...]` manually triggers a filter (ie. runs a custom ban)
 - `reaction rotate` rotates the state database
 - `reaction test-regex` tests regexes against sample lines
 - `reaction test-filter` tests a filter definition
