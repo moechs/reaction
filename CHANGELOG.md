@@ -1,5 +1,9 @@
 ## Changelog
 
+## Unreleased
+
+- Move the full Docker Compose example combining `container`, `hostfw` and `cluster` into `docs/DEPLOYMENT_EXAMPLE.md`, and document the container-specific settings and cluster bootstrap steps.
+
 ## v3.3.1
 
 - Ignore the local node's public key in cluster node lists, allowing all nodes to share the same configuration. An empty `nodes` list is accepted only for the first load that generates a secret key, so keys can be bootstrapped without placeholder peers.

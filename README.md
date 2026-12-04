@@ -31,7 +31,7 @@ The daemon runtime is organized around explicit ownership boundaries: each filte
 
 ### Container image
 
-Prebuilt multi-architecture images are available on Docker Hub as [`moechs/reaction`](https://hub.docker.com/r/moechs/reaction). See [`docker-compose.example.yml`](./docker-compose.example.yml) for a minimal deployment example; host firewall deployment notes are in [`plugins/reaction-plugin-hostfw/README.md`](plugins/reaction-plugin-hostfw/README.md).
+Prebuilt multi-architecture images are available on Docker Hub as [`moechs/reaction`](https://hub.docker.com/r/moechs/reaction). See [`docker-compose.example.yml`](./docker-compose.example.yml) for a minimal deployment example and [`docs/DEPLOYMENT_EXAMPLE.md`](docs/DEPLOYMENT_EXAMPLE.md) for a full Docker Compose configuration combining `container`, `hostfw` and `cluster`; host firewall deployment notes are in [`plugins/reaction-plugin-hostfw/README.md`](plugins/reaction-plugin-hostfw/README.md).
 
 Firewall plugins require host networking and `CAP_NET_ADMIN`. Plugins running inside containers must set `systemd: false` because `run0` is unavailable.
 
@@ -51,7 +51,7 @@ See the [`Makefile`](./Makefile) for details.
 
 YAML and [JSONnet](https://jsonnet.org/) are supported; both are extensions of JSON, so JSON is supported as well.
 
-Configuration files are loaded from `/etc/reaction` by default. See [`config/example.yml`](./config/example.yml), [`config/example.jsonnet`](./config/example.jsonnet) and [`config/README.md`](./config/README.md) for format notes and examples. The [project wiki](https://reaction.ppom.me/intro/) covers configuration concepts; fork-specific runtime behavior is documented in [`docs/RUNTIME_CONTRACT.md`](docs/RUNTIME_CONTRACT.md).
+Configuration files are loaded from `/etc/reaction` by default. See [`config/example.yml`](./config/example.yml), [`config/example.jsonnet`](./config/example.jsonnet) and [`config/README.md`](./config/README.md) for format notes and examples. The [project wiki](https://reaction.ppom.me/intro/) covers configuration concepts; fork-specific runtime behavior is documented in [`docs/RUNTIME_CONTRACT.md`](docs/RUNTIME_CONTRACT.md). The minimal examples below are environment-neutral; container-specific settings are described under [Container image](#container-image).
 
 This minimal example (ipv4 only) shows what's needed to prevent brute force attacks on an ssh server:
 
@@ -174,6 +174,7 @@ The embedded database defaults to `/var/lib/reaction` and can be relocated with 
 
 - [`AGENTS.md`](AGENTS.md) — authoritative contributor and AI specification: architecture boundaries, development checks, tests, documentation rules and Git conventions.
 - [`docs/RUNTIME_CONTRACT.md`](docs/RUNTIME_CONTRACT.md) — stable runtime and configuration contracts.
+- [`docs/DEPLOYMENT_EXAMPLE.md`](docs/DEPLOYMENT_EXAMPLE.md) — Docker Compose deployment example combining `container`, `hostfw` and `cluster`.
 - [`ARCHITECTURE.md`](ARCHITECTURE.md) — codebase tour; does not override `AGENTS.md`.
 - [`CHANGELOG.md`](CHANGELOG.md) — release history.
 
