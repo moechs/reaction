@@ -1,6 +1,6 @@
 ## Changelog
 
-## Unreleased
+## v3.4.0
 
 - Add a `make install_all` target that builds and installs the daemon and all bundled plugin binaries; `make install` remains daemon-only.
 - Add an explicit `podman` stream type to `reaction-plugin-container`. It reuses Podman's Docker-compatible API, accepts `remove` alongside Docker's `destroy` event and resolves rootless/rootful sockets. Existing `docker` configuration remains compatible.
