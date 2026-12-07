@@ -74,7 +74,7 @@ async fn spawn_follower_with_capacity(
     capacity: usize,
 ) -> FollowerHarness {
     let controller = ShutdownController::new();
-    let (tx, rx) = mpsc::channel(capacity);
+    let (tx, rx) = mpsc::with_local_buffer(capacity);
     let stop = CancellationToken::new();
     let stream_stop = CancellationToken::new();
     let follower = Follower::new(
@@ -394,7 +394,7 @@ async fn glob_discovers_new_files_and_retires_removed_files() {
             glob: Some(format!("{}/*.log", dir.path().display())),
             ..StreamOptions::default()
         },
-        tx: mpsc::channel(4).0,
+        tx: mpsc::with_local_buffer(4).0,
         clock: StreamClock::default(),
         stream_stop: CancellationToken::new(),
     };
@@ -493,7 +493,7 @@ async fn missing_file_fails_when_waiting_is_disabled() {
         path.clone(),
         stream_options(&path, Start::End),
         FollowerRuntime {
-            tx: mpsc::channel(4).0,
+            tx: mpsc::with_local_buffer(4).0,
             clock: StreamClock::default(),
             throttle: Arc::new(LogThrottle::default()),
             shutdown: ShutdownController::new().token(),
@@ -585,7 +585,7 @@ async fn cr_and_ansi_are_preserved_when_disabled() {
 #[tokio::test]
 async fn runtime_glob_files_are_read_from_start_when_start_is_end() {
     let dir = TempDir::new().unwrap();
-    let (tx, mut rx) = mpsc::channel(8);
+    let (tx, mut rx) = mpsc::with_local_buffer(8);
     let sink = Sink {
         stream_name: "app".into(),
         options: StreamOptions {
@@ -624,7 +624,7 @@ async fn closed_stream_stops_only_its_follower() {
 
     let controller = ShutdownController::new();
     let global_token = controller.token();
-    let (tx, rx) = mpsc::channel(8);
+    let (tx, rx) = mpsc::with_local_buffer(8);
     drop(rx);
     let stream_stop = CancellationToken::new();
     let follower = Follower::new(
@@ -721,7 +721,7 @@ async fn non_regular_files_are_rejected() {
         path,
         stream_options(&dir.path().join("unused"), Start::End),
         FollowerRuntime {
-            tx: mpsc::channel(4).0,
+            tx: mpsc::with_local_buffer(4).0,
             clock: StreamClock::default(),
             throttle: Arc::new(LogThrottle::default()),
             shutdown: controller.token(),
@@ -799,7 +799,7 @@ async fn hardlinks_are_deduplicated() {
             glob: Some(format!("{}/*.log", dir.path().display())),
             ..StreamOptions::default()
         },
-        tx: mpsc::channel(4).0,
+        tx: mpsc::with_local_buffer(4).0,
         clock: StreamClock::default(),
         stream_stop: CancellationToken::new(),
     };
@@ -887,7 +887,7 @@ async fn prefix_is_included_in_line_length_budget() {
 #[tokio::test]
 async fn events_wake_watcher_before_poll_interval() {
     let dir = TempDir::new().unwrap();
-    let (tx, mut rx) = mpsc::channel(8);
+    let (tx, mut rx) = mpsc::with_local_buffer(8);
     let sink = Sink {
         stream_name: "app".into(),
         options: StreamOptions {

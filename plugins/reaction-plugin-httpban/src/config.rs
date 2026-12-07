@@ -254,7 +254,7 @@ pub async fn load_config(
 
         action_sets.insert(options.set.clone());
 
-        let (tx, rx) = remoc::rch::mpsc::channel(1);
+        let (tx, rx) = remoc::rch::mpsc::with_local_buffer(1);
 
         match options.setup(&patterns, &ip_sets, rx) {
             Ok(computed) => {
@@ -598,7 +598,7 @@ pub mod tests {
             action: AddDel::Add,
             set: ipsets.get("pubsites").unwrap().clone(),
             pattern: 0,
-            rx: mpsc::channel(1).1,
+            rx: mpsc::with_local_buffer(1).1,
         }];
 
         assert_eq!(computed_actions, target_actions);
@@ -862,19 +862,19 @@ pub mod tests {
                 action: AddDel::Add,
                 set: ipsets.get("pubsites").unwrap().clone(),
                 pattern: 0,
-                rx: mpsc::channel(1).1,
+                rx: mpsc::with_local_buffer(1).1,
             },
             ComputedAction {
                 action: AddDel::Delete,
                 set: ipsets.get("pubapps").unwrap().clone(),
                 pattern: 1,
-                rx: mpsc::channel(1).1,
+                rx: mpsc::with_local_buffer(1).1,
             },
             ComputedAction {
                 action: AddDel::Delete,
                 set: ipsets.get("privapps").unwrap().clone(),
                 pattern: 0,
-                rx: mpsc::channel(1).1,
+                rx: mpsc::with_local_buffer(1).1,
             },
         ];
 

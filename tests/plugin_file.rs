@@ -23,15 +23,22 @@ fn plugin_file_emits_lines_from_text_file() {
     tmp_dir.child("config.jsonnet").write_str(&config).unwrap();
     common::restrict_configs(tmp_dir.path()).unwrap();
 
+    // The plugin binary belongs to another package, so Cargo does not expose a
+    // CARGO_BIN_EXE_* variable for it. Resolve it next to the reaction binary.
+    let reaction_bin = cargo_bin("reaction");
+    let plugin_bin = reaction_bin.parent().unwrap().join(format!(
+        "reaction-plugin-file{}",
+        std::env::consts::EXE_SUFFIX
+    ));
     tmp_dir
         .child("./target/debug/reaction-plugin-file")
-        .write_file(&cargo_bin("reaction-plugin-file"))
+        .write_file(&plugin_bin)
         .unwrap();
 
     let daemon_err = tmp_dir.child("daemon.err");
     let stderr = File::create(daemon_err.path()).unwrap();
 
-    let mut child = StdCommand::new(cargo_bin("reaction"))
+    let mut child = StdCommand::new(reaction_bin)
         .args(["start", "--socket", "./s", "--config", "./config.jsonnet"])
         .current_dir(tmp_dir.path())
         .stdout(Stdio::null())

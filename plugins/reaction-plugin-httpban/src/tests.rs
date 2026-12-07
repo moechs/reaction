@@ -18,7 +18,9 @@ fn now() -> Duration {
     SystemTime::now().duration_since(UNIX_EPOCH).unwrap()
 }
 
+// ring is the provider selected for this workspace; post-quantum algorithms are irrelevant here.
 #[tokio::test]
+#[allow(deprecated)]
 async fn integration_test() {
     // Workspace-wide builds unify reqwest into `rustls-no-provider` mode via
     // the cluster plugin. Install a provider explicitly so this test behaves

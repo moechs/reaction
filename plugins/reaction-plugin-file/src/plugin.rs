@@ -73,7 +73,7 @@ impl PluginInfo for Plugin {
             }
 
             let options = StreamOptions::parse(&stream_name, config)?;
-            let (tx, stream) = mpsc::channel(CHANNEL_CAPACITY);
+            let (tx, stream) = mpsc::with_local_buffer(CHANNEL_CAPACITY);
             self.sinks.push(Sink {
                 stream_name,
                 options,

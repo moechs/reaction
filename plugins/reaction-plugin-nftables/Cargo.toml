@@ -17,7 +17,7 @@ reaction-plugin.path = "../reaction-plugin"
 serde.workspace = true
 serde_json.workspace = true
 nftables = { version = "0.6.3", features = ["tokio"] }
-libnftables1-sys = { version = "1.0.0" }
+libnftables1-sys = { version = "1.1.0" }
 
 [package.metadata.deb]
 section = "net"

@@ -276,7 +276,7 @@ async fn tcp_octet_counted_framing() {
 
 #[tokio::test]
 async fn full_channel_drops_new_lines() {
-    let (tx, mut rx) = remoc::rch::mpsc::channel(1);
+    let (tx, mut rx) = remoc::rch::mpsc::with_local_buffer(1);
     let sink = Sink {
         stream_name: "auth".into(),
         options: StreamOptions::default(),

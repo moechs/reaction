@@ -105,7 +105,7 @@ impl PluginInfo for HostFw {
             let label = format!("{stream_name}.{filter_name}.{action_name}");
             config.validate_action(&action_options, &label, &patterns)?;
 
-            let (tx, rx) = mpsc::channel(1);
+            let (tx, rx) = mpsc::with_local_buffer(1);
             action_impls.push(ActionImpl { tx });
             runtimes.push(ActionRuntime::new(
                 label,

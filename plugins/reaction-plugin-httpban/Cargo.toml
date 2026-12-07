@@ -17,12 +17,12 @@ remoc.workspace = true
 reaction-plugin.path = "../reaction-plugin"
 serde.workspace = true
 serde_json.workspace = true
-prefix-trie = "0.10.1"
-ipnet = "2.12.1"
-pingora-proxy = "0.9.0"
-pingora-core = "0.9.0"
+prefix-trie = "0.10.2"
+ipnet = "2.12.3"
+pingora-proxy = "0.9.1"
+pingora-core = "0.9.1"
 async-trait = "0.1.92"
-http = "1.5.0"
+http = "1.6.0"
 
 [dev-dependencies]
 reqwest = { version = "0.13.5", default-features = false }

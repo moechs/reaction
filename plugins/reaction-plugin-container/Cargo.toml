@@ -24,7 +24,7 @@ reaction-plugin.path = "../reaction-plugin"
 serde.workspace = true
 serde_json.workspace = true
 chrono = { workspace = true, optional = true }
-bollard = { version = "0.21.1", default-features = false, features = ["http", "pipe"], optional = true }
+bollard = { version = "0.22.0", default-features = false, features = ["http", "pipe"], optional = true }
 
 [dev-dependencies]
 chrono.workspace = true

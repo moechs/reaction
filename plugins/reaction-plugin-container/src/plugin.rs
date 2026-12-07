@@ -158,7 +158,7 @@ fn new_sink(
     stream_name: String,
     options: crate::core::config::StreamOptions,
 ) -> (Sink, mpsc::Receiver<reaction_plugin::Line>) {
-    let (tx, rx) = mpsc::channel(CHANNEL_CAPACITY);
+    let (tx, rx) = mpsc::with_local_buffer(CHANNEL_CAPACITY);
     (
         Sink {
             stream_name,

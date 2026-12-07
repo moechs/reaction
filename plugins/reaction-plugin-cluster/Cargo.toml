@@ -19,9 +19,9 @@ tokio.workspace = true
 tokio.features = ["rt-multi-thread"]
 treedb.workspace = true
 
-data-encoding = "2.9.0"
-iroh = { version = "1.0.0", default-features = false, features = ["tls-ring"] }
-rand = "0.10.1"
+data-encoding = "2.11.1"
+iroh = { version = "1.6.0", default-features = false, features = ["tls-ring"] }
+rand = "0.10.4"
 
 [dev-dependencies]
 assert_fs.workspace = true

@@ -571,7 +571,7 @@ pub async fn main_loop<T: PluginInfo + Send + Sync + 'static>(plugin_info: T) {
             .await
             .unwrap();
 
-        let (server, client) = PluginInfoServer::new(plugin_info, 1);
+        let (server, client) = PluginInfoServer::with_request_buffer(plugin_info, 1);
 
         let (res1, (_, res2), res3) = tokio::join!(tx.send(client), server.serve(), conn);
         let mut exit_code = 0;

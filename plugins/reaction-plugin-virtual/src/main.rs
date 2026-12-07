@@ -122,7 +122,7 @@ impl VirtualStream {
             _ => return Err(CONFIG_ERROR.into()),
         }
 
-        let (tx, rx) = mpsc::channel(1);
+        let (tx, rx) = mpsc::with_local_buffer(1);
         Ok((Self { tx }, rx))
     }
 }
@@ -164,7 +164,7 @@ impl VirtualAction {
             )
         })?;
 
-        let (tx, rx) = mpsc::channel(1);
+        let (tx, rx) = mpsc::with_local_buffer(1);
         Ok((
             Self {
                 rx,

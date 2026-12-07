@@ -97,7 +97,7 @@ impl PluginInfo for Plugin {
                 .merge(&options.set_options)
                 .map_err(|err| format!("set {}: {err}", options.set))?;
 
-            let (tx, rx) = remoc::rch::mpsc::channel(1);
+            let (tx, rx) = remoc::rch::mpsc::with_local_buffer(1);
             self.actions.push(Action::new(
                 self.nft.clone(),
                 self.shutdown.token(),

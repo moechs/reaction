@@ -217,7 +217,7 @@ impl PluginInfo for Plugin {
                 .into());
             }
 
-            let (tx, rx) = mpsc::channel(1);
+            let (tx, rx) = mpsc::with_local_buffer(1);
 
             let stream = StreamInit {
                 name: stream_name.clone(),
@@ -258,7 +258,7 @@ impl PluginInfo for Plugin {
             let options: ActionOptions = serde_json::from_value(config.into())
                 .map_err(|err| format!("invalid options: {err}"))?;
 
-            let (tx, rx) = mpsc::channel(1);
+            let (tx, rx) = mpsc::with_local_buffer(1);
 
             let init_action = ActionInit {
                 name: format!("{}.{}.{}", stream_name, filter_name, action_name),

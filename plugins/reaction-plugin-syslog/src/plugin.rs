@@ -75,7 +75,7 @@ impl PluginInfo for Plugin {
             let options = StreamOptions::parse(&stream_name, config)?;
             let template = Template::parse(&options.prefix)
                 .map_err(|err| format!("stream {stream_name}: invalid prefix: {err}"))?;
-            let (tx, stream) = mpsc::channel(CHANNEL_CAPACITY);
+            let (tx, stream) = mpsc::with_local_buffer(CHANNEL_CAPACITY);
             self.sinks.push(Sink {
                 stream_name,
                 options,

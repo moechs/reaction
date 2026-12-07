@@ -171,7 +171,7 @@ impl StreamManager {
                         self.handle_line(line, time.into()).await;
                     }
                     Err(err) => {
-                        if err.is_final() {
+                        if err.is_disconnected() {
                             error!(
                                 "error reading from plugin stream {}: {}",
                                 self.stream.name, err
