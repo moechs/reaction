@@ -1,5 +1,11 @@
 ## Changelog
 
+## v3.4.1
+
+- Upgrade the Rust toolchain to 1.100.1 and refresh dependencies, including remoc 0.20, serde-saphyr 3, notify 9 and bollard 0.22.
+- YAML configuration parsing follows serde-saphyr 3 semantics: typed fields reject quoted scalars and duplicate null keys are rejected. Validate existing YAML configurations with `reaction test-config`.
+- Keep plugin control-channel capacities unchanged across the remoc API migration; file and hostfw watchers use notify 9 without configuration changes.
+
 ## v3.4.0
 
 - Add a `make install_all` target that builds and installs the daemon and all bundled plugin binaries; `make install` remains daemon-only.
