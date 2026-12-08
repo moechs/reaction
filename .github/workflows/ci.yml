@@ -12,8 +12,11 @@ permissions:
   contents: read
   actions: write
 
+# Group pushes by commit so a branch and tag pushed together (same SHA) run
+# one after the other and reuse each other's build cache; pull requests stay
+# grouped per PR.
 concurrency:
-  group: "ci-${{ github.repository }}-${{ github.event.pull_request.number || github.ref }}"
+  group: "ci-${{ github.repository }}-${{ github.event.pull_request.number || github.sha }}"
   cancel-in-progress: false
 
 env:
