@@ -1,5 +1,11 @@
 ## Changelog
 
+## v3.5.1
+
+- Gate the multi-architecture image publish behind the CI gates and skip the secret-requiring push steps on forks, so an image is only published after lint, tests and the release build pass.
+- Automate non-breaking dependency and GitHub Actions updates with Renovate; breaking updates, the pinned Rust toolchain and the fork-pinned jrsonnet git dependency stay manual.
+- Retry message delivery in the receive-only cluster end-to-end test to avoid a flaky failure from the upstream QUIC connection race.
+
 ## v3.5.0
 
 - Add `reaction-plugin-notify`, an action plugin that merges repeated events by pattern values and stream scope, then sends notifications to generic webhooks, Alertmanager, Slack, DingTalk, Feishu, Telegram and authenticated SMTP email. Notifications support custom titles, explicit text or HTML email bodies, a configurable Telegram API URL, plaintext SMTP relays and an absolute, configurable state directory.
