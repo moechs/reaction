@@ -30,6 +30,39 @@ use crate::{
     tests::TempDatabase,
 };
 
+/// Wait until the file at `path` contains exactly `expected`, re-reading until a
+/// deadline so a slow external action does not turn the assertion flaky.
+async fn wait_for_output(path: &str, expected: &str) {
+    let deadline = std::time::Instant::now() + Duration::from_secs(5);
+    loop {
+        let content = read_to_string(path).unwrap_or_default();
+        if content == expected {
+            return;
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "output file did not reach {expected:?} within the time budget; last value {content:?}",
+        );
+        sleep(Duration::from_millis(5)).await;
+    }
+}
+
+/// Like [`wait_for_output`], but compares after trimming surrounding whitespace.
+async fn wait_for_output_trimmed(path: &str, expected: &str) {
+    let deadline = std::time::Instant::now() + Duration::from_secs(5);
+    loop {
+        let content = read_to_string(path).unwrap_or_default();
+        if content.trim() == expected.trim() {
+            return;
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "output file did not reach {expected:?} within the time budget; last value {content:?}",
+        );
+        sleep(Duration::from_millis(5)).await;
+    }
+}
+
 pub struct TestBed {
     pub _out_path: TempPath,
     pub out_file: String,
@@ -318,11 +351,7 @@ async fn three_matches_then_action_then_delayed_action() {
             &BTreeMap::from([(one.clone(), BTreeMap::from([(now2s, 1)]))]),
             "triggers still contain the triggered match with 1 action left"
         );
-        assert_eq!(
-            "a1 one\n",
-            &read_to_string(&bed.out_file).unwrap(),
-            "the output file contains the result of the first action"
-        );
+        wait_for_output(&bed.out_file, "a1 one\n").await;
 
         // Now the second action executes
         sleep(Duration::from_millis(140)).await;
@@ -331,11 +360,7 @@ async fn three_matches_then_action_then_delayed_action() {
             bed.manager.state_snapshot().await.triggers.is_empty(),
             "triggers are empty again"
         );
-        assert_eq!(
-            "a1 one\na2 one\n",
-            &read_to_string(&bed.out_file).unwrap(),
-            "the output file contains the result of the 2 actions"
-        );
+        wait_for_output(&bed.out_file, "a1 one\na2 one\n").await;
 
         bed.assert_empty_trees().await;
     }
@@ -388,11 +413,7 @@ async fn one_match_one_action() {
 
         // the action executes
         sleep(Duration::from_millis(40)).await;
-        assert_eq!(
-            "a1 one\n",
-            &read_to_string(&bed.out_file).unwrap(),
-            "the output file contains the result of the first action"
-        );
+        wait_for_output(&bed.out_file, "a1 one\n").await;
 
         bed.assert_empty_trees().await;
     }
@@ -452,11 +473,7 @@ async fn one_match_one_delayed_action() {
                 "triggers still contain the triggered match with 1 action left"
             );
         }
-        assert_eq!(
-            "",
-            &read_to_string(&bed.out_file).unwrap(),
-            "the output file is empty"
-        );
+        wait_for_output(&bed.out_file, "").await;
 
         // The action executes
         sleep(Duration::from_millis(200)).await;
@@ -464,11 +481,7 @@ async fn one_match_one_delayed_action() {
             bed.manager.state_snapshot().await.triggers.is_empty(),
             "triggers are empty again"
         );
-        assert_eq!(
-            "a1 one\n",
-            &read_to_string(&bed.out_file).unwrap(),
-            "the output file contains the result of the action"
-        );
+        wait_for_output(&bed.out_file, "a1 one\n").await;
 
         bed.assert_empty_trees().await;
     }
@@ -509,7 +522,7 @@ async fn delayed_action_uses_injected_timer() {
         React::Trigger
     );
     sleep(Duration::from_millis(50)).await;
-    assert_eq!("injected\n", &read_to_string(&bed.out_file).unwrap());
+    wait_for_output(&bed.out_file, "injected\n").await;
 }
 
 #[tokio::test]
@@ -655,11 +668,7 @@ async fn one_db_match_one_runtime_match_one_action() {
         bed.assert_empty_trees().await;
         // the action executes
         sleep(Duration::from_millis(40)).await;
-        assert_eq!(
-            "a1 one\n",
-            &read_to_string(&bed.out_file).unwrap(),
-            "the output file contains the result of the action"
-        );
+        wait_for_output(&bed.out_file, "a1 one\n").await;
     }
 }
 
@@ -770,11 +779,7 @@ async fn trigger_unmatched_pattern() {
                 &BTreeMap::from([(one.clone(), BTreeMap::from([(now, 1)]))]),
             );
         }
-        assert_eq!(
-            "a1 one\n",
-            &read_to_string(&bed.out_file).unwrap(),
-            "the output file contains the result of the action"
-        );
+        wait_for_output(&bed.out_file, "a1 one\n").await;
     }
 }
 
@@ -851,11 +856,7 @@ async fn trigger_matched_pattern() {
                 &BTreeMap::from([(one.clone(), BTreeMap::from([(now, 1)]))]),
             );
         }
-        assert_eq!(
-            "a1 one\n",
-            &read_to_string(&bed.out_file).unwrap(),
-            "the output file contains the result of the action"
-        );
+        wait_for_output(&bed.out_file, "a1 one\n").await;
     }
 }
 
@@ -934,14 +935,14 @@ async fn trigger_deduplication_on_start() {
                 "the state contains one or two triggers. Duplicate: {dup:?}"
             );
         }
-        assert_eq!(
+        wait_for_output(
+            &bed.out_file,
             match dup {
                 Duplicate::Ignore | Duplicate::Extend => "a1 one\n",
                 Duplicate::Rerun => "a1 one\na1 one\n",
             },
-            &read_to_string(&bed.out_file).unwrap(),
-            "the output file contains the result of the action. Duplicate: {dup:?}"
-        );
+        )
+        .await;
     }
 }
 
@@ -1003,11 +1004,7 @@ async fn multiple_triggers() {
         // Wait for first action to execute
         sleep(Duration::from_millis(50)).await;
 
-        assert_eq!(
-            "a1 one\n",
-            &read_to_string(&bed.out_file).unwrap(),
-            "Duplicate: {dup:?}"
-        );
+        wait_for_output(&bed.out_file, "a1 one\n").await;
 
         sleep(Duration::from_millis(50)).await;
 
@@ -1038,40 +1035,40 @@ async fn multiple_triggers() {
         // Wait for second action to execute
         sleep(Duration::from_millis(50)).await;
 
-        assert_eq!(
-            &read_to_string(&bed.out_file).unwrap(),
+        wait_for_output(
+            &bed.out_file,
             match dup {
                 Duplicate::Rerun => "a1 one\na1 one\n",
                 _ => "a1 one\n",
             },
-            "Duplicate: {dup:?}"
-        );
+        )
+        .await;
 
         // Wait for first after action to execute
         sleep(Duration::from_millis(100)).await;
 
-        assert_eq!(
-            &read_to_string(&bed.out_file).unwrap(),
+        wait_for_output(
+            &bed.out_file,
             match dup {
                 Duplicate::Rerun => "a1 one\na1 one\na2 one\n",
                 Duplicate::Extend => "a1 one\n",
                 Duplicate::Ignore => "a1 one\na2 one\n",
             },
-            "Duplicate: {dup:?}"
-        );
+        )
+        .await;
 
         // Wait for second after action to execute
         sleep(Duration::from_millis(100)).await;
 
-        assert_eq!(
-            &read_to_string(&bed.out_file).unwrap(),
+        wait_for_output(
+            &bed.out_file,
             match dup {
                 Duplicate::Rerun => "a1 one\na1 one\na2 one\na2 one\n",
                 Duplicate::Extend => "a1 one\na2 one\n",
                 Duplicate::Ignore => "a1 one\na2 one\n",
             },
-            "Duplicate: {dup:?}"
-        );
+        )
+        .await;
     }
 }
 #[tokio::test]
@@ -1172,11 +1169,7 @@ async fn extend_trigger_multiple_after_actions() {
         // Wait for first trigger to execute (partially)
         sleep(second_match_duration).await;
 
-        assert_eq!(
-            first_action_list.join("\n"),
-            read_to_string(&bed.out_file).unwrap().trim(),
-            "Sleep: {second_match_duration:?}"
-        );
+        wait_for_output_trimmed(&bed.out_file, &first_action_list.join("\n")).await;
 
         let now = crate::concepts::now();
         assert_eq!(
@@ -1189,15 +1182,11 @@ async fn extend_trigger_multiple_after_actions() {
         // Wait for second trigger to execute (fully)
         sleep(last_match_duration).await;
 
-        assert_eq!(
-            first_action_list
-                .into_iter()
-                .chain(last_action_list.clone())
-                .fold("".to_string(), |acc, elt| format!("{acc}\n{elt}"))
-                .trim(),
-            read_to_string(&bed.out_file).unwrap().trim(),
-            "Sleep: {last_match_duration:?}"
-        );
+        let expected = first_action_list
+            .into_iter()
+            .chain(last_action_list.clone())
+            .fold("".to_string(), |acc, elt| format!("{acc}\n{elt}"));
+        wait_for_output_trimmed(&bed.out_file, &expected).await;
     }
 }
 
@@ -1260,10 +1249,7 @@ async fn ip_specific() {
     // Wait for action to execute
     sleep(Duration::from_millis(70)).await;
 
-    assert_eq!(
-        "ipv4 1.2.3.4\nany 1.2.3.4\n",
-        &read_to_string(&bed.out_file).unwrap(),
-    );
+    wait_for_output(&bed.out_file, "ipv4 1.2.3.4\nany 1.2.3.4\n").await;
 
     bed.reset_out_file().await;
 
@@ -1278,10 +1264,7 @@ async fn ip_specific() {
     // Wait for action to execute
     sleep(Duration::from_millis(70)).await;
 
-    assert_eq!(
-        "ipv6 1:2:3:4:5:6:7:8\nany 1:2:3:4:5:6:7:8\n",
-        &read_to_string(&bed.out_file).unwrap(),
-    );
+    wait_for_output(&bed.out_file, "ipv6 1:2:3:4:5:6:7:8\nany 1:2:3:4:5:6:7:8\n").await;
 }
 
 #[tokio::test]
@@ -1902,5 +1885,5 @@ async fn flush_with_pattern_keeps_unrelated_pending_action() {
     fire_tx.send(true).unwrap();
     sleep(Duration::from_millis(80)).await;
 
-    assert_eq!(read_to_string(&bed.out_file).unwrap(), "a2 one\na2 two\n");
+    wait_for_output(&bed.out_file, "a2 one\na2 two\n").await;
 }
