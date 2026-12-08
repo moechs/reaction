@@ -3,20 +3,16 @@ name: CI
 on:
   pull_request:
   push:
-    branches:
-      - main
     tags:
       - "v*"
+  workflow_dispatch:
 
 permissions:
   contents: read
   actions: write
 
-# Group pushes by commit so a branch and tag pushed together (same SHA) run
-# one after the other and reuse each other's build cache; pull requests stay
-# grouped per PR.
 concurrency:
-  group: "ci-${{ github.repository }}-${{ github.event.pull_request.number || github.sha }}"
+  group: "ci-${{ github.repository }}-${{ github.event.pull_request.number || github.ref }}"
   cancel-in-progress: false
 
 env:
@@ -88,9 +84,6 @@ jobs:
           components: rustfmt, clippy
 
       - uses: Swatinem/rust-cache@v2
-
-      - name: Build release binaries
-        run: cargo build --locked --release --workspace
 
       - name: Check Makefile install_all target
         run: tests/makefile_install_test.sh
