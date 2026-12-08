@@ -4,7 +4,7 @@ use reqwest::Client;
 use serde_json::{Value, json};
 use sha2::Sha256;
 
-use super::{NotifyError, request_json};
+use super::{NotifyError, request_json_response};
 use crate::{config::Common, store::Delivery};
 
 type HmacSha256 = Hmac<Sha256>;
@@ -27,7 +27,7 @@ pub async fn send(
         object.insert("timestamp".into(), Value::String(timestamp));
         object.insert("sign".into(), Value::String(sign));
     }
-    request_json(
+    let response = request_json_response(
         client,
         "POST",
         webhook_url,
@@ -35,14 +35,34 @@ pub async fn send(
         &body,
         common.timeout,
     )
-    .await
+    .await?;
+    check_response(&response)
 }
 
+/// Feishu signs with `timestamp + "\n" + secret` as the HMAC key and an empty message.
 fn sign(secret: &str, timestamp: &str) -> Result<String, NotifyError> {
-    let mut mac = HmacSha256::new_from_slice(secret.as_bytes())
+    let string_to_sign = format!("{timestamp}\n{secret}");
+    let mut mac = HmacSha256::new_from_slice(string_to_sign.as_bytes())
         .map_err(|_| NotifyError::permanent("invalid feishu secret"))?;
-    mac.update(format!("{timestamp}\n{secret}").as_bytes());
+    mac.update(b"");
     Ok(base64::engine::general_purpose::STANDARD.encode(mac.finalize().into_bytes()))
+}
+
+fn check_response(response: &Value) -> Result<(), NotifyError> {
+    match response.get("code").and_then(Value::as_i64) {
+        Some(0) | None => Ok(()),
+        Some(code) => {
+            let message = response
+                .get("msg")
+                .and_then(Value::as_str)
+                .unwrap_or("unknown error");
+            Err(NotifyError {
+                // 11232 is Feishu's frequency limit.
+                transient: code == 11232,
+                message: format!("feishu error {code}: {message}"),
+            })
+        }
+    }
 }
 
 #[cfg(test)]
@@ -50,9 +70,32 @@ mod tests {
     use super::*;
 
     #[test]
-    fn signature_is_stable() {
-        let a = sign("secret", "1700000000").expect("sign");
-        let b = sign("secret", "1700000000").expect("sign");
-        assert_eq!(a, b);
+    fn sign_uses_timestamp_and_secret_as_the_hmac_key() {
+        let timestamp = "1700000000";
+        let secret = "secret";
+        let expected = {
+            let mut mac = HmacSha256::new_from_slice(format!("{timestamp}\n{secret}").as_bytes())
+                .expect("hmac key");
+            mac.update(b"");
+            base64::engine::general_purpose::STANDARD.encode(mac.finalize().into_bytes())
+        };
+        assert_eq!(sign(secret, timestamp).expect("sign"), expected);
+        assert_ne!(sign(secret, "1700000001").expect("sign"), expected);
+    }
+
+    #[test]
+    fn response_errors_are_classified() {
+        assert!(check_response(&serde_json::json!({"code": 0})).is_ok());
+        assert!(check_response(&serde_json::json!({})).is_ok());
+        assert!(
+            !check_response(&serde_json::json!({"code": 19021}))
+                .unwrap_err()
+                .transient
+        );
+        assert!(
+            check_response(&serde_json::json!({"code": 11232}))
+                .unwrap_err()
+                .transient
+        );
     }
 }

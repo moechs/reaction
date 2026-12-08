@@ -1,13 +1,17 @@
 use std::{
-    collections::BTreeMap,
-    sync::Arc,
+    collections::{BTreeMap, VecDeque},
+    net::SocketAddr,
+    sync::{
+        Arc,
+        atomic::{AtomicUsize, Ordering},
+    },
     time::{Duration, UNIX_EPOCH},
 };
 
 use chrono::{DateTime, Utc};
 use reaction_plugin::shutdown::ShutdownController;
 use tokio::{
-    io::{AsyncReadExt, AsyncWriteExt},
+    io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader},
     net::{TcpListener, TcpStream},
     sync::{Mutex, oneshot},
     time::sleep,
@@ -23,38 +27,60 @@ use crate::{
 
 #[derive(Debug, Clone)]
 struct MockRequest {
+    path: String,
     body: serde_json::Value,
 }
 
 struct MockHttp {
-    addr: std::net::SocketAddr,
+    addr: SocketAddr,
     requests: Arc<Mutex<Vec<MockRequest>>>,
+    max_concurrent: Arc<AtomicUsize>,
     stop: Option<oneshot::Sender<()>>,
 }
 
 impl MockHttp {
     async fn start(responses: Vec<u16>) -> Self {
+        Self::start_with(responses, Duration::ZERO).await
+    }
+
+    async fn start_with(responses: Vec<u16>, delay: Duration) -> Self {
         let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
         let addr = listener.local_addr().expect("addr");
         let requests = Arc::new(Mutex::new(Vec::new()));
-        let mut queue: VecDeque<u16> = responses.into();
+        let max_concurrent = Arc::new(AtomicUsize::new(0));
+        let queue = Arc::new(Mutex::new(VecDeque::from(responses)));
         let (stop_tx, mut stop_rx) = oneshot::channel::<()>();
-        let requests_task = requests.clone();
 
+        let requests_task = requests.clone();
+        let max_task = max_concurrent.clone();
         tokio::spawn(async move {
+            let current = Arc::new(AtomicUsize::new(0));
             loop {
                 tokio::select! {
+                    biased;
                     _ = &mut stop_rx => break,
                     accepted = listener.accept() => {
-                        let (mut socket, _) = accepted.expect("accept");
-                        if let Some(request) = read_request(&mut socket).await {
-                            requests_task.lock().await.push(request);
-                        }
-                        let status = queue.pop_front().unwrap_or(200);
-                        let response = format!(
-                            "HTTP/1.1 {status} Mock\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
-                        );
-                        let _ = socket.write_all(response.as_bytes()).await;
+                        let Ok((mut socket, _)) = accepted else { continue };
+                        let requests = requests_task.clone();
+                        let queue = queue.clone();
+                        let max_task = max_task.clone();
+                        let current = current.clone();
+                        tokio::spawn(async move {
+                            let active = current.fetch_add(1, Ordering::SeqCst) + 1;
+                            max_task.fetch_max(active, Ordering::SeqCst);
+                            if let Some(request) = read_request(&mut socket).await {
+                                requests.lock().await.push(request);
+                            }
+                            if !delay.is_zero() {
+                                sleep(delay).await;
+                            }
+                            let status = queue.lock().await.pop_front().unwrap_or(200);
+                            let response = format!(
+                                "HTTP/1.1 {status} Mock\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                            );
+                            let _ = socket.write_all(response.as_bytes()).await;
+                            current.fetch_sub(1, Ordering::SeqCst);
+                        });
                     }
                 }
             }
@@ -63,6 +89,7 @@ impl MockHttp {
         Self {
             addr,
             requests,
+            max_concurrent,
             stop: Some(stop_tx),
         }
     }
@@ -71,8 +98,16 @@ impl MockHttp {
         format!("http://{}/hook", self.addr)
     }
 
+    fn root_url(&self) -> String {
+        format!("http://{}", self.addr)
+    }
+
     async fn requests(&self) -> Vec<MockRequest> {
         self.requests.lock().await.clone()
+    }
+
+    fn max_concurrent(&self) -> usize {
+        self.max_concurrent.load(Ordering::SeqCst)
     }
 }
 
@@ -83,8 +118,6 @@ impl Drop for MockHttp {
         }
     }
 }
-
-use std::collections::VecDeque;
 
 async fn read_request(socket: &mut TcpStream) -> Option<MockRequest> {
     let mut data = Vec::new();
@@ -102,6 +135,12 @@ async fn read_request(socket: &mut TcpStream) -> Option<MockRequest> {
         }
     }
     let headers = String::from_utf8_lossy(&data[..header_end]);
+    let path = headers
+        .lines()
+        .next()
+        .and_then(|line| line.split_whitespace().nth(1))
+        .unwrap_or_default()
+        .to_string();
     let length = headers
         .lines()
         .find_map(|line| {
@@ -120,27 +159,124 @@ async fn read_request(socket: &mut TcpStream) -> Option<MockRequest> {
     }
     let body = &data[header_end..data.len().min(header_end + length)];
     let json = serde_json::from_slice(body).unwrap_or(serde_json::Value::Null);
-    Some(MockRequest { body: json })
+    Some(MockRequest { path, body: json })
 }
 
-fn config_json(url: &str, merge_window: &str, retry: u32, retry_delay: &str) -> Config {
-    Config::parse(vec![
-        serde_json::json!({
-            "merge_window": merge_window,
-            "receivers": {
-                "web": {
-                    "type": "webhook",
-                    "url": url,
-                    "timeout": "1s",
-                    "retry": retry,
-                    "retry_delay": retry_delay,
-                    "max_retry_delay": "100ms",
+struct MockSmtp {
+    addr: SocketAddr,
+    messages: Arc<Mutex<Vec<String>>>,
+    stop: Option<oneshot::Sender<()>>,
+}
+
+impl MockSmtp {
+    async fn start() -> Self {
+        let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
+        let addr = listener.local_addr().expect("addr");
+        let messages = Arc::new(Mutex::new(Vec::new()));
+        let (stop_tx, mut stop_rx) = oneshot::channel::<()>();
+        let store = messages.clone();
+        tokio::spawn(async move {
+            loop {
+                tokio::select! {
+                    biased;
+                    _ = &mut stop_rx => break,
+                    accepted = listener.accept() => {
+                        let Ok((socket, _)) = accepted else { continue };
+                        let store = store.clone();
+                        tokio::spawn(async move { serve_smtp(socket, store).await });
+                    }
                 }
             }
-        })
-        .into(),
-    ])
-    .expect("parse config")
+        });
+        Self {
+            addr,
+            messages,
+            stop: Some(stop_tx),
+        }
+    }
+
+    async fn messages(&self) -> Vec<String> {
+        self.messages.lock().await.clone()
+    }
+}
+
+impl Drop for MockSmtp {
+    fn drop(&mut self) {
+        if let Some(stop) = self.stop.take() {
+            let _ = stop.send(());
+        }
+    }
+}
+
+async fn serve_smtp(socket: TcpStream, messages: Arc<Mutex<Vec<String>>>) {
+    let (read, mut write) = socket.into_split();
+    let mut reader = BufReader::new(read);
+    let _ = write.write_all(b"220 mock ESMTP\r\n").await;
+    let mut line = String::new();
+    loop {
+        line.clear();
+        if reader.read_line(&mut line).await.unwrap_or(0) == 0 {
+            break;
+        }
+        let upper = line.trim_end().to_ascii_uppercase();
+        if upper.starts_with("EHLO") || upper.starts_with("HELO") {
+            let _ = write
+                .write_all(b"250-mock\r\n250-AUTH LOGIN\r\n250 HELP\r\n")
+                .await;
+        } else if upper.starts_with("AUTH LOGIN") {
+            let _ = write.write_all(b"334 VXNlcm5hbWU6\r\n").await;
+            line.clear();
+            let _ = reader.read_line(&mut line).await;
+            let _ = write.write_all(b"334 UGFzc3dvcmQ6\r\n").await;
+            line.clear();
+            let _ = reader.read_line(&mut line).await;
+            let _ = write.write_all(b"235 Authentication successful\r\n").await;
+        } else if upper.starts_with("MAIL FROM") || upper.starts_with("RCPT TO") {
+            let _ = write.write_all(b"250 OK\r\n").await;
+        } else if upper.starts_with("DATA") {
+            let _ = write
+                .write_all(b"354 End data with <CR><LF>.<CR><LF>\r\n")
+                .await;
+            let mut body = String::new();
+            loop {
+                line.clear();
+                if reader.read_line(&mut line).await.unwrap_or(0) == 0 {
+                    break;
+                }
+                if line == ".\r\n" {
+                    break;
+                }
+                body.push_str(&line);
+            }
+            messages.lock().await.push(body);
+            let _ = write.write_all(b"250 OK\r\n").await;
+        } else if upper.starts_with("QUIT") {
+            let _ = write.write_all(b"221 Bye\r\n").await;
+            break;
+        } else {
+            let _ = write.write_all(b"250 OK\r\n").await;
+        }
+    }
+}
+
+fn parse_config(value: serde_json::Value) -> Config {
+    Config::parse(vec![value.into()]).expect("parse config")
+}
+
+fn webhook_config(url: &str) -> serde_json::Value {
+    serde_json::json!({
+        "merge_window": "0s",
+        "receivers": {
+            "web": {
+                "type": "webhook",
+                "url": url,
+                "timeout": "1s",
+                "retry": 3,
+                "retry_delay": "10ms",
+                "max_retry_delay": "100ms",
+            }
+        }
+    })
 }
 
 fn settings(merge_window: Duration) -> ActionSettings {
@@ -173,6 +309,13 @@ struct Runtime {
     shutdown: ShutdownController,
     tx: tokio::sync::mpsc::Sender<IngestEvent>,
     store: Arc<Mutex<Store>>,
+}
+
+impl Runtime {
+    async fn stop(&self) {
+        self.shutdown.ask_shutdown();
+        sleep(Duration::from_millis(100)).await;
+    }
 }
 
 fn spawn_runtime(config: Config, directory: &std::path::Path) -> Runtime {
@@ -208,44 +351,39 @@ async fn wait_for_requests(mock: &MockHttp, expected: usize) -> Vec<MockRequest>
 }
 
 #[tokio::test]
-async fn zero_window_sends_immediately_and_merges_sources() {
+async fn zero_window_sends_without_waiting_for_more_events() {
     let mock = MockHttp::start(vec![200]).await;
     let dir = tempfile::tempdir().expect("tempdir");
-    let runtime = spawn_runtime(config_json(&mock.url(), "0s", 3, "10ms"), dir.path());
-    let settings = settings(Duration::ZERO);
+    let runtime = spawn_runtime(parse_config(webhook_config(&mock.url())), dir.path());
+
     runtime
         .tx
         .send(event(
             "192.0.2.10",
             "ssh.failedlogin.alert",
-            settings.clone(),
+            settings(Duration::ZERO),
         ))
-        .await
-        .expect("send");
-    runtime
-        .tx
-        .send(event("192.0.2.10", "ssh.other.alert", settings))
         .await
         .expect("send");
 
     let requests = wait_for_requests(&mock, 1).await;
     assert_eq!(requests.len(), 1);
-    let body = &requests[0].body;
-    assert_eq!(body["count"], 2);
-    assert_eq!(body["title"], "reaction: ssh alert");
-    assert_eq!(body["key"]["ip"], "192.0.2.10");
-    assert!(body["sources"].as_array().expect("sources").len() >= 2);
+    assert_eq!(requests[0].body["count"], 1);
+    assert_eq!(requests[0].body["title"], "reaction: ssh alert");
+    assert_eq!(requests[0].body["key"]["ip"], "192.0.2.10");
 
-    runtime.shutdown.ask_shutdown();
-    sleep(Duration::from_millis(100)).await;
+    runtime.stop().await;
 }
 
 #[tokio::test]
 async fn merge_window_combines_events_into_one_notification() {
     let mock = MockHttp::start(vec![200]).await;
     let dir = tempfile::tempdir().expect("tempdir");
-    let runtime = spawn_runtime(config_json(&mock.url(), "100ms", 3, "10ms"), dir.path());
+    let mut config = webhook_config(&mock.url());
+    config["merge_window"] = serde_json::json!("100ms");
+    let runtime = spawn_runtime(parse_config(config), dir.path());
     let settings = settings(Duration::from_millis(100));
+
     runtime
         .tx
         .send(event("192.0.2.20", "ssh.f.a", settings.clone()))
@@ -260,27 +398,31 @@ async fn merge_window_combines_events_into_one_notification() {
     let requests = wait_for_requests(&mock, 1).await;
     assert_eq!(requests.len(), 1);
     assert_eq!(requests[0].body["count"], 2);
+    assert_eq!(
+        requests[0].body["sources"]
+            .as_array()
+            .expect("sources")
+            .len(),
+        2
+    );
 
     sleep(Duration::from_millis(250)).await;
     assert_eq!(mock.requests().await.len(), 1);
 
-    runtime.shutdown.ask_shutdown();
-    sleep(Duration::from_millis(100)).await;
+    runtime.stop().await;
 }
 
 #[tokio::test]
 async fn ignored_cidr_events_are_not_sent() {
     let mock = MockHttp::start(vec![200]).await;
     let dir = tempfile::tempdir().expect("tempdir");
-    let mut config = config_json(&mock.url(), "0s", 3, "10ms");
-    config.ignore = crate::config::Config::parse(vec![
-        serde_json::json!({
-            "ignore": [{"cidr": {"ip": ["192.0.2.0/24"]}}]
-        })
-        .into(),
-    ])
-    .expect("parse ignore")
-    .ignore;
+    let config = parse_config(serde_json::json!({
+        "merge_window": "0s",
+        "ignore": [{"cidr": {"ip": ["192.0.2.0/24"]}}],
+        "receivers": {
+            "web": {"type": "webhook", "url": mock.url(), "timeout": "1s"}
+        }
+    }));
     let runtime = spawn_runtime(config, dir.path());
 
     runtime
@@ -291,15 +433,40 @@ async fn ignored_cidr_events_are_not_sent() {
     sleep(Duration::from_millis(300)).await;
     assert!(mock.requests().await.is_empty());
 
-    runtime.shutdown.ask_shutdown();
-    sleep(Duration::from_millis(100)).await;
+    runtime.stop().await;
+}
+
+#[tokio::test]
+async fn ignored_cidr_matches_masked_pattern_values() {
+    let mock = MockHttp::start(vec![200]).await;
+    let dir = tempfile::tempdir().expect("tempdir");
+    let config = parse_config(serde_json::json!({
+        "merge_window": "0s",
+        "ignore": [{"cidr": {"ip": ["192.0.2.0/24"]}}],
+        "receivers": {
+            "web": {"type": "webhook", "url": mock.url(), "timeout": "1s"}
+        }
+    }));
+    let runtime = spawn_runtime(config, dir.path());
+
+    runtime
+        .tx
+        .send(event("192.0.2.0/24", "ssh.f.a", settings(Duration::ZERO)))
+        .await
+        .expect("send");
+    sleep(Duration::from_millis(300)).await;
+    assert!(mock.requests().await.is_empty());
+
+    runtime.stop().await;
 }
 
 #[tokio::test]
 async fn zero_retry_keeps_retrying_until_success() {
     let mock = MockHttp::start(vec![500, 500, 200]).await;
     let dir = tempfile::tempdir().expect("tempdir");
-    let runtime = spawn_runtime(config_json(&mock.url(), "0s", 0, "10ms"), dir.path());
+    let mut config = webhook_config(&mock.url());
+    config["receivers"]["web"]["retry"] = serde_json::json!(0);
+    let runtime = spawn_runtime(parse_config(config), dir.path());
 
     runtime
         .tx
@@ -309,8 +476,159 @@ async fn zero_retry_keeps_retrying_until_success() {
 
     let requests = wait_for_requests(&mock, 3).await;
     assert_eq!(requests.len(), 3);
+    for _ in 0..100 {
+        if runtime.store.lock().await.deliveries().count() == 0 {
+            break;
+        }
+        sleep(Duration::from_millis(20)).await;
+    }
     assert_eq!(runtime.store.lock().await.deliveries().count(), 0);
 
-    runtime.shutdown.ask_shutdown();
-    sleep(Duration::from_millis(100)).await;
+    runtime.stop().await;
+}
+
+#[tokio::test]
+async fn retry_limit_stops_after_configured_attempts() {
+    let mock = MockHttp::start(vec![500, 500, 500, 500]).await;
+    let dir = tempfile::tempdir().expect("tempdir");
+    let mut config = webhook_config(&mock.url());
+    config["receivers"]["web"]["retry"] = serde_json::json!(1);
+    let runtime = spawn_runtime(parse_config(config), dir.path());
+
+    runtime
+        .tx
+        .send(event("192.0.2.50", "ssh.f.a", settings(Duration::ZERO)))
+        .await
+        .expect("send");
+
+    let requests = wait_for_requests(&mock, 2).await;
+    assert_eq!(requests.len(), 2);
+    sleep(Duration::from_millis(600)).await;
+    assert_eq!(mock.requests().await.len(), 2);
+    assert_eq!(runtime.store.lock().await.deliveries().count(), 0);
+
+    runtime.stop().await;
+}
+
+#[tokio::test]
+async fn max_in_flight_runs_deliveries_concurrently() {
+    let mock = MockHttp::start_with(vec![200, 200, 200, 200], Duration::from_millis(250)).await;
+    let dir = tempfile::tempdir().expect("tempdir");
+    let mut config = webhook_config(&mock.url());
+    config["receivers"]["web"]["max_in_flight"] = serde_json::json!(4);
+    let runtime = spawn_runtime(parse_config(config), dir.path());
+    let settings = settings(Duration::ZERO);
+
+    for ip in ["192.0.2.61", "192.0.2.62", "192.0.2.63", "192.0.2.64"] {
+        runtime
+            .tx
+            .send(event(ip, "ssh.f.a", settings.clone()))
+            .await
+            .expect("send");
+    }
+
+    let requests = wait_for_requests(&mock, 4).await;
+    assert_eq!(requests.len(), 4);
+    assert!(mock.max_concurrent() >= 2, "deliveries ran sequentially");
+
+    runtime.stop().await;
+}
+
+#[tokio::test]
+async fn webhook_body_renders_pattern_values() {
+    let mock = MockHttp::start(vec![200]).await;
+    let dir = tempfile::tempdir().expect("tempdir");
+    let mut config = webhook_config(&mock.url());
+    config["receivers"]["web"]["body"] = serde_json::json!({
+        "text": "<ip>|<key.ip>|<stream>|<count>",
+    });
+    let runtime = spawn_runtime(parse_config(config), dir.path());
+
+    runtime
+        .tx
+        .send(event("192.0.2.70", "ssh.f.a", settings(Duration::ZERO)))
+        .await
+        .expect("send");
+
+    let requests = wait_for_requests(&mock, 1).await;
+    assert_eq!(requests.len(), 1);
+    assert_eq!(requests[0].body["text"], "192.0.2.70|192.0.2.70|ssh|1");
+
+    runtime.stop().await;
+}
+
+#[tokio::test]
+async fn alertmanager_bare_url_uses_the_alerts_api() {
+    let mock = MockHttp::start(vec![200]).await;
+    let dir = tempfile::tempdir().expect("tempdir");
+    let config = parse_config(serde_json::json!({
+        "merge_window": "0s",
+        "receivers": {
+            "am": {"type": "alertmanager", "url": mock.root_url(), "timeout": "1s"}
+        }
+    }));
+    let runtime = spawn_runtime(config, dir.path());
+    let mut settings = settings(Duration::ZERO);
+    settings.receivers = vec!["am".into()];
+
+    runtime
+        .tx
+        .send(event("192.0.2.80", "ssh.f.a", settings))
+        .await
+        .expect("send");
+
+    let requests = wait_for_requests(&mock, 1).await;
+    assert_eq!(requests.len(), 1);
+    assert_eq!(requests[0].path, "/api/v2/alerts");
+    assert_eq!(requests[0].body[0]["labels"]["ip"], "192.0.2.80");
+
+    runtime.stop().await;
+}
+
+#[tokio::test]
+async fn email_is_delivered_over_plaintext_smtp() {
+    let smtp = MockSmtp::start().await;
+    let dir = tempfile::tempdir().expect("tempdir");
+    let config = parse_config(serde_json::json!({
+        "merge_window": "0s",
+        "receivers": {
+            "mail": {
+                "type": "email",
+                "smtp": "127.0.0.1",
+                "port": smtp.addr.port(),
+                "tls": "none",
+                "username": "reaction@example.com",
+                "password": "secret",
+                "from": "reaction@example.com",
+                "to": ["ops@example.com"],
+                "timeout": "2s",
+                "retry": 1,
+                "retry_delay": "10ms",
+                "max_retry_delay": "100ms",
+            }
+        }
+    }));
+    let runtime = spawn_runtime(config, dir.path());
+    let mut settings = settings(Duration::ZERO);
+    settings.receivers = vec!["mail".into()];
+
+    runtime
+        .tx
+        .send(event("192.0.2.90", "ssh.f.a", settings))
+        .await
+        .expect("send");
+
+    let mut messages = Vec::new();
+    for _ in 0..100 {
+        messages = smtp.messages().await;
+        if !messages.is_empty() {
+            break;
+        }
+        sleep(Duration::from_millis(20)).await;
+    }
+    assert_eq!(messages.len(), 1);
+    assert!(messages[0].contains("Subject: reaction: ssh alert"));
+    assert!(messages[0].contains("ssh: 192.0.2.90 count=1"));
+
+    runtime.stop().await;
 }

@@ -1,6 +1,7 @@
 use std::{
     collections::{BTreeMap, BTreeSet},
     net::IpAddr,
+    path::{Path, PathBuf},
     time::Duration,
 };
 
@@ -17,13 +18,14 @@ const DEFAULT_RETRY_DELAY: Duration = Duration::from_secs(1);
 const DEFAULT_MAX_RETRY_DELAY: Duration = Duration::from_secs(300);
 const DEFAULT_MAX_IN_FLIGHT: usize = 4;
 
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub struct Config {
     pub key_patterns: Vec<String>,
     pub merge_scope: MergeScope,
     pub merge_window: Duration,
     pub ignore: Vec<IgnoreRule>,
     pub receivers: BTreeMap<String, Receiver>,
+    pub state_dir: Option<PathBuf>,
 }
 
 #[derive(Debug, Clone)]
@@ -70,8 +72,10 @@ impl IgnoreRule {
         self.constraints.iter().all(|constraint| match constraint {
             IgnoreConstraint::Cidr { pattern, nets } => patterns
                 .get(pattern)
-                .and_then(|value| value.parse::<IpAddr>().ok())
-                .is_some_and(|ip| nets.iter().any(|net| net.contains(&ip))),
+                .and_then(|value| parse_value_net(value))
+                .is_some_and(|candidate| {
+                    nets.iter().any(|allowed| net_contains(allowed, &candidate))
+                }),
             IgnoreConstraint::Exact { pattern, values } => patterns
                 .get(pattern)
                 .is_some_and(|value| values.contains(value)),
@@ -82,7 +86,7 @@ impl IgnoreRule {
     }
 }
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Clone, Deserialize)]
 #[serde(default)]
 pub struct Common {
     #[serde(deserialize_with = "reaction_plugin::time::deser_duration")]
@@ -117,6 +121,7 @@ pub enum SmtpTls {
     #[default]
     Starttls,
     Tls,
+    None,
 }
 
 #[derive(Debug, Clone, Copy, Default, Deserialize, PartialEq, Eq)]
@@ -134,7 +139,7 @@ pub enum EmailFormat {
     Html,
 }
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Clone, Deserialize)]
 #[serde(tag = "type", rename_all = "lowercase")]
 pub enum Receiver {
     Webhook {
@@ -176,7 +181,7 @@ pub enum Receiver {
         chat_id: String,
         #[serde(default = "default_telegram_api_url")]
         api_url: String,
-        #[serde(default = "default_parse_mode")]
+        #[serde(default)]
         parse_mode: String,
     },
     Email {
@@ -217,10 +222,6 @@ fn default_method() -> String {
     "POST".into()
 }
 
-fn default_parse_mode() -> String {
-    "MarkdownV2".into()
-}
-
 fn default_smtp_port() -> u16 {
     587
 }
@@ -238,6 +239,7 @@ struct RawConfig {
     merge_window: Duration,
     ignore: Vec<RawIgnoreRule>,
     receivers: BTreeMap<String, serde_json::Value>,
+    state_dir: Option<String>,
 }
 
 impl Default for RawConfig {
@@ -248,6 +250,7 @@ impl Default for RawConfig {
             merge_window: DEFAULT_MERGE_WINDOW,
             ignore: Vec::new(),
             receivers: BTreeMap::new(),
+            state_dir: None,
         }
     }
 }
@@ -300,13 +303,31 @@ impl Config {
             receivers.insert(name.clone(), receiver);
         }
 
+        let state_dir = match raw.state_dir {
+            Some(dir) if dir.trim().is_empty() => return Err("state_dir must not be empty".into()),
+            Some(dir) => Some(PathBuf::from(dir)),
+            None => None,
+        };
+        let base = state_directory_for(state_dir.as_deref());
+        for receiver in receivers.values_mut() {
+            resolve_password_file(receiver, &base);
+        }
+
         Ok(Self {
             key_patterns: raw.key_patterns,
             merge_scope: raw.merge_scope,
             merge_window: raw.merge_window,
             ignore,
             receivers,
+            state_dir,
         })
+    }
+
+    /// Returns the directory holding `pending.json` and `deliveries.jsonl`.
+    ///
+    /// Precedence: `state_dir` option, `REACTION_STATE_DIR`, `/var/lib/reaction`.
+    pub fn state_directory(&self) -> PathBuf {
+        state_directory_for(self.state_dir.as_deref())
     }
 
     pub fn action_settings(&self, action: &ActionConfig) -> Result<ActionSettings, String> {
@@ -348,6 +369,12 @@ impl Config {
             }
         };
         let mut seen = BTreeSet::new();
+        if key_patterns.is_empty() {
+            return Err(format!(
+                "action {}: key_patterns must not be empty",
+                action.action_name
+            ));
+        }
         for pattern in &key_patterns {
             if !action.patterns.contains(pattern) {
                 return Err(format!(
@@ -428,6 +455,41 @@ fn parse_net(value: &str) -> Result<IpNet, String> {
         Ok(IpAddr::V4(ip)) => IpNet::new(ip.into(), 32).map_err(|err| err.to_string()),
         Ok(IpAddr::V6(ip)) => IpNet::new(ip.into(), 128).map_err(|err| err.to_string()),
         Err(err) => Err(err.to_string()),
+    }
+}
+
+/// Pattern values are normalized by reaction as `address` or `address/mask`.
+fn parse_value_net(value: &str) -> Option<IpNet> {
+    parse_net(value).ok()
+}
+
+fn net_contains(allowed: &IpNet, candidate: &IpNet) -> bool {
+    allowed.addr().is_ipv4() == candidate.addr().is_ipv4()
+        && allowed.prefix_len() <= candidate.prefix_len()
+        && allowed.contains(&candidate.network())
+}
+
+fn state_directory_for(configured: Option<&Path>) -> PathBuf {
+    if let Some(dir) = configured {
+        return dir.to_path_buf();
+    }
+    if let Some(dir) = std::env::var_os("REACTION_STATE_DIR") {
+        return PathBuf::from(dir);
+    }
+    PathBuf::from("/var/lib/reaction")
+}
+
+/// Relative password files resolve against the state directory, never the process CWD.
+fn resolve_password_file(receiver: &mut Receiver, base: &Path) {
+    if let Receiver::Email {
+        password_file: Some(path),
+        ..
+    } = receiver
+    {
+        let candidate = Path::new(path);
+        if candidate.is_relative() {
+            *path = base.join(candidate).to_string_lossy().into_owned();
+        }
     }
 }
 
@@ -521,11 +583,17 @@ fn validate_receiver(receiver: &Receiver, name: &str) -> Result<(), String> {
             bot_token,
             chat_id,
             api_url,
+            parse_mode,
             ..
         } => {
             if bot_token.is_empty() || chat_id.is_empty() {
                 return Err(format!(
                     "receiver {name}: bot_token and chat_id are required"
+                ));
+            }
+            if !matches!(parse_mode.as_str(), "" | "MarkdownV2" | "HTML") {
+                return Err(format!(
+                    "receiver {name}: parse_mode must be empty, MarkdownV2 or HTML"
                 ));
             }
             validate_http_url(api_url, name)?;
@@ -592,8 +660,10 @@ mod tests {
         let result = Config::parse(options(
             r#"{"receivers":{"web":{"type":"webhook","url":"https://example.com","oops":1}}}"#,
         ));
-        assert!(result.is_err());
-        assert!(result.unwrap_err().contains("unknown field oops"));
+        let Err(error) = result else {
+            panic!("unknown receiver fields must be rejected");
+        };
+        assert!(error.contains("unknown field oops"));
     }
 
     #[test]
@@ -664,5 +734,93 @@ mod tests {
         let settings = config.action_settings(&action).expect("settings");
         assert_eq!(settings.key_patterns, vec!["ip"]);
         assert_eq!(settings.receivers, vec!["web"]);
+    }
+
+    #[test]
+    fn ignore_cidr_matches_masked_ip_values() {
+        let config = Config::parse(options(r#"{"ignore":[{"cidr":{"ip":["192.0.2.0/24"]}}]}"#))
+            .expect("parse");
+        assert!(config.ignore[0].matches(
+            "ssh",
+            &BTreeMap::from([("ip".into(), "192.0.2.0/24".into())])
+        ));
+        assert!(
+            config.ignore[0].matches("ssh", &BTreeMap::from([("ip".into(), "192.0.2.10".into())]))
+        );
+        assert!(!config.ignore[0].matches(
+            "ssh",
+            &BTreeMap::from([("ip".into(), "198.51.100.7".into())])
+        ));
+    }
+
+    #[test]
+    fn action_settings_rejects_empty_key_patterns() {
+        let config = Config::parse(options(
+            r#"{"receivers":{"web":{"type":"webhook","url":"https://example.com"}}}"#,
+        ))
+        .expect("parse");
+        let action = ActionConfig {
+            stream_name: "ssh".into(),
+            filter_name: "f".into(),
+            action_name: "a".into(),
+            action_type: "notify".into(),
+            config: serde_json::json!({"receivers":["web"],"key_patterns":[]}).into(),
+            patterns: vec!["ip".into()],
+        };
+        let error = config.action_settings(&action).unwrap_err();
+        assert!(error.contains("key_patterns must not be empty"));
+    }
+
+    #[test]
+    fn telegram_rejects_unsupported_parse_mode() {
+        let result = Config::parse(options(
+            r#"{"receivers":{"tg":{"type":"telegram","bot_token":"t","chat_id":"c","parse_mode":"Markdown"}}}"#,
+        ));
+        assert!(result.is_err());
+    }
+
+    #[test]
+    fn state_directory_uses_the_configured_path() {
+        let config = Config::parse(options(r#"{"state_dir":"/run/notify-state"}"#)).expect("parse");
+        assert_eq!(config.state_directory(), PathBuf::from("/run/notify-state"));
+    }
+
+    #[test]
+    fn relative_password_file_resolves_against_state_dir() {
+        let config = Config::parse(options(
+            r#"{
+                "state_dir": "/run/notify-state",
+                "receivers": {
+                    "mail": {
+                        "type": "email",
+                        "smtp": "smtp.example.com",
+                        "username": "u",
+                        "password_file": "smtp.password",
+                        "from": "a@b.c",
+                        "to": ["x@y.z"]
+                    }
+                }
+            }"#,
+        ))
+        .expect("parse");
+        let Receiver::Email { password_file, .. } = &config.receivers["mail"] else {
+            panic!("expected email receiver");
+        };
+        assert_eq!(
+            password_file.as_deref(),
+            Some("/run/notify-state/smtp.password")
+        );
+    }
+
+    #[test]
+    fn plaintext_smtp_is_accepted() {
+        let config = Config::parse(options(
+            r#"{"receivers":{"mail":{"type":"email","smtp":"127.0.0.1","port":25,"tls":"none","username":"u","password":"p","from":"a@b.c","to":["x@y.z"]}}}"#,
+        ))
+        .expect("parse");
+        let Receiver::Email { tls, .. } = &config.receivers["mail"] else {
+            panic!("expected email receiver");
+        };
+        assert_eq!(*tls, SmtpTls::None);
     }
 }

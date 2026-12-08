@@ -11,6 +11,9 @@ use serde::{Deserialize, Serialize};
 
 use crate::event::{MergeKey, MergeScope};
 
+/// Compact the delivery log once it holds this many records.
+const COMPACT_MIN_RECORDS: usize = 1024;
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct PendingEntry {
     pub key: MergeKey,
@@ -58,6 +61,7 @@ pub struct Delivery {
 #[serde(tag = "op", rename_all = "lowercase")]
 enum DeliveryRecord {
     Add { delivery: Delivery },
+    Attempt { id: String, attempts: u32 },
     Done { id: String },
     Failed { id: String },
 }
@@ -67,6 +71,7 @@ pub struct Store {
     deliveries_path: std::path::PathBuf,
     pending: BTreeMap<MergeKey, PendingEntry>,
     deliveries: BTreeMap<String, Delivery>,
+    records: usize,
 }
 
 impl Store {
@@ -88,6 +93,7 @@ impl Store {
         };
 
         let mut deliveries = BTreeMap::new();
+        let mut records = 0;
         match fs::read_to_string(&deliveries_path) {
             Ok(content) => {
                 for (index, line) in content.lines().enumerate() {
@@ -97,9 +103,15 @@ impl Store {
                     let record: DeliveryRecord = serde_json::from_str(line).map_err(|err| {
                         format!("reading deliveries.jsonl line {}: {err}", index + 1)
                     })?;
+                    records += 1;
                     match record {
                         DeliveryRecord::Add { delivery } => {
                             deliveries.insert(delivery.id.clone(), delivery);
+                        }
+                        DeliveryRecord::Attempt { id, attempts } => {
+                            if let Some(delivery) = deliveries.get_mut(&id) {
+                                delivery.attempts = attempts;
+                            }
                         }
                         DeliveryRecord::Done { id } | DeliveryRecord::Failed { id } => {
                             deliveries.remove(&id);
@@ -111,12 +123,19 @@ impl Store {
             Err(err) => return Err(format!("reading deliveries.jsonl: {err}")),
         }
 
-        Ok(Self {
+        let mut store = Self {
             pending_path,
             deliveries_path,
             pending,
             deliveries,
-        })
+            records,
+        };
+        if store.records > store.deliveries.len() {
+            store
+                .compact()
+                .map_err(|err| format!("compacting deliveries.jsonl: {err}"))?;
+        }
+        Ok(store)
     }
 
     pub fn pending(&self) -> &BTreeMap<MergeKey, PendingEntry> {
@@ -153,10 +172,15 @@ impl Store {
     }
 
     pub fn increment_attempts(&mut self, id: &str) -> Result<(), String> {
-        if let Some(delivery) = self.deliveries.get_mut(id) {
-            delivery.attempts += 1;
-        }
-        Ok(())
+        let Some(delivery) = self.deliveries.get_mut(id) else {
+            return Ok(());
+        };
+        delivery.attempts += 1;
+        let attempts = delivery.attempts;
+        self.append(&DeliveryRecord::Attempt {
+            id: id.into(),
+            attempts,
+        })
     }
 
     pub fn mark_done(&mut self, id: &str) -> Result<(), String> {
@@ -171,7 +195,7 @@ impl Store {
         Ok(())
     }
 
-    fn append(&self, record: &DeliveryRecord) -> Result<(), String> {
+    fn append(&mut self, record: &DeliveryRecord) -> Result<(), String> {
         let line = serde_json::to_string(record)
             .map_err(|err| format!("serializing delivery record: {err}"))?;
         let mut file = OpenOptions::new()
@@ -182,6 +206,36 @@ impl Store {
         writeln!(file, "{line}").map_err(|err| format!("writing deliveries.jsonl: {err}"))?;
         file.sync_all()
             .map_err(|err| format!("syncing deliveries.jsonl: {err}"))?;
+        self.records += 1;
+        if self.records >= COMPACT_MIN_RECORDS
+            && self.records > self.deliveries.len().saturating_mul(2)
+        {
+            self.compact()?;
+        }
+        Ok(())
+    }
+
+    /// Rewrites the delivery log with one `add` record per live delivery.
+    fn compact(&mut self) -> Result<(), String> {
+        let mut content = String::new();
+        for delivery in self.deliveries.values() {
+            let record = DeliveryRecord::Add {
+                delivery: delivery.clone(),
+            };
+            content.push_str(
+                &serde_json::to_string(&record)
+                    .map_err(|err| format!("serializing delivery record: {err}"))?,
+            );
+            content.push('\n');
+        }
+        let tmp = self.deliveries_path.with_extension("jsonl.tmp");
+        fs::write(&tmp, content).map_err(|err| format!("writing deliveries.jsonl.tmp: {err}"))?;
+        let file =
+            File::open(&tmp).map_err(|err| format!("opening deliveries.jsonl.tmp: {err}"))?;
+        let _ = file.sync_all();
+        fs::rename(&tmp, &self.deliveries_path)
+            .map_err(|err| format!("renaming deliveries.jsonl.tmp: {err}"))?;
+        self.records = self.deliveries.len();
         Ok(())
     }
 }
@@ -215,6 +269,17 @@ mod tests {
         }
     }
 
+    fn delivery(id: &str) -> Delivery {
+        Delivery {
+            id: id.into(),
+            receiver: "web".into(),
+            notification: serde_json::json!({"event_id": id}),
+            title: "reaction: ssh alert".into(),
+            message: "hello".into(),
+            attempts: 0,
+        }
+    }
+
     #[test]
     fn pending_survives_reopen() {
         let dir = tempdir().expect("tempdir");
@@ -232,17 +297,9 @@ mod tests {
     #[test]
     fn delivery_log_replays_pending_and_done() {
         let dir = tempdir().expect("tempdir");
-        let delivery = Delivery {
-            id: "abc".into(),
-            receiver: "web".into(),
-            notification: serde_json::json!({"event_id":"abc"}),
-            title: "reaction: ssh alert".into(),
-            message: "hello".into(),
-            attempts: 0,
-        };
         {
             let mut store = Store::open(dir.path()).expect("open");
-            store.add_delivery(delivery.clone()).expect("add");
+            store.add_delivery(delivery("abc")).expect("add");
         }
         {
             let mut store = Store::open(dir.path()).expect("reopen");
@@ -251,5 +308,36 @@ mod tests {
         }
         let store = Store::open(dir.path()).expect("reopen again");
         assert_eq!(store.deliveries().count(), 0);
+    }
+
+    #[test]
+    fn attempts_survive_reopen() {
+        let dir = tempdir().expect("tempdir");
+        {
+            let mut store = Store::open(dir.path()).expect("open");
+            store.add_delivery(delivery("abc")).expect("add");
+            store.increment_attempts("abc").expect("first attempt");
+            store.increment_attempts("abc").expect("second attempt");
+        }
+        let store = Store::open(dir.path()).expect("reopen");
+        assert_eq!(store.deliveries().next().expect("delivery").attempts, 2);
+    }
+
+    #[test]
+    fn completed_records_are_compacted_on_open() {
+        let dir = tempdir().expect("tempdir");
+        {
+            let mut store = Store::open(dir.path()).expect("open");
+            store.add_delivery(delivery("a")).expect("add a");
+            store.add_delivery(delivery("b")).expect("add b");
+            store.mark_done("a").expect("done a");
+        }
+        let log = fs::read_to_string(dir.path().join("deliveries.jsonl")).expect("read log");
+        assert_eq!(log.lines().count(), 3);
+        let store = Store::open(dir.path()).expect("reopen");
+        assert_eq!(store.deliveries().count(), 1);
+        let log = fs::read_to_string(dir.path().join("deliveries.jsonl")).expect("read log");
+        assert_eq!(log.lines().count(), 1);
+        assert!(log.contains("\"b\""));
     }
 }

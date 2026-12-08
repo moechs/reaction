@@ -14,6 +14,7 @@
         key_patterns: ['ip'],
         merge_scope: 'stream',
         merge_window: '1m',
+        state_dir: './target/test-notify-state',
 
         ignore: [
           {
@@ -30,10 +31,20 @@
             timeout: '2s',
             retry: 3,
           },
+          alertmanager: {
+            type: 'alertmanager',
+            url: 'http://127.0.0.1:9093',
+          },
           slack: {
             type: 'slack',
             webhook_url: 'http://127.0.0.1:18081/slack',
             message: '<stream>: <ip> count=<count>',
+          },
+          telegram: {
+            type: 'telegram',
+            bot_token: 'token',
+            chat_id: 'chat',
+            parse_mode: 'MarkdownV2',
           },
           mail: {
             type: 'email',

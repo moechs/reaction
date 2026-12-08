@@ -56,6 +56,13 @@ impl ActionTask {
             self.action.stream_name, self.action.filter_name, self.action.action_name
         );
         while let Ok(Some(exec)) = self.rx.recv().await {
+            if exec.match_.len() != self.action.patterns.len() {
+                eprintln!(
+                    "WARN notify: {source} received {} values for {} patterns",
+                    exec.match_.len(),
+                    self.action.patterns.len()
+                );
+            }
             let values: BTreeMap<String, String> = self
                 .action
                 .patterns
@@ -145,11 +152,10 @@ impl PluginInfo for Plugin {
             .clone()
             .ok_or("notify plugin ingest sender is missing")?;
 
-        let directory = std::env::current_dir()
-            .map_err(|err| format!("getting plugin working directory: {err}"))?;
-        let store = Arc::new(Mutex::new(
-            Store::open(&directory).map_err(|err| format!("opening notify state: {err}"))?,
-        ));
+        let directory = config.state_directory();
+        let store = Arc::new(Mutex::new(Store::open(&directory).map_err(|err| {
+            format!("opening notify state in {}: {err}", directory.display())
+        })?));
         let (hub, queues) = DispatchHub::new(&config.receivers);
 
         Dispatcher::spawn_all(

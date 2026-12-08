@@ -74,13 +74,13 @@ impl Manager {
                     self.flush_all().await;
                     break;
                 }
-                Some(event) = self.rx.recv() => {
-                    self.ingest(event).await;
-                }
                 _ = tick.tick() => {
                     self.dispatch_due().await;
                     self.retry_pending_deliveries().await;
                     self.save_pending().await;
+                }
+                Some(event) = self.rx.recv() => {
+                    self.ingest(event).await;
                 }
             }
         }
@@ -135,6 +135,9 @@ impl Manager {
                 entry.message = event.settings.message.clone();
             }
         } else {
+            let mut receivers = event.settings.receivers;
+            receivers.sort();
+            receivers.dedup();
             store.pending_mut().insert(
                 key.clone(),
                 PendingEntry {
@@ -149,7 +152,7 @@ impl Manager {
                     last_seen: event.received_at,
                     trigger_time: event.trigger_time,
                     merge_window: event.settings.merge_window,
-                    receivers: event.settings.receivers,
+                    receivers,
                     title: event.settings.title,
                     message: event.settings.message,
                     merge_scope: event.settings.merge_scope,
@@ -253,7 +256,14 @@ impl Manager {
     }
 
     async fn retry_pending_deliveries(&self) {
-        let deliveries: Vec<Delivery> = self.store.lock().await.deliveries().cloned().collect();
+        let deliveries: Vec<Delivery> = self
+            .store
+            .lock()
+            .await
+            .deliveries()
+            .filter(|delivery| !self.hub.is_in_flight(&delivery.id))
+            .cloned()
+            .collect();
         for delivery in deliveries {
             self.hub.enqueue(delivery);
         }

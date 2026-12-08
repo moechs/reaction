@@ -33,7 +33,8 @@ pub async fn send(receiver: &Receiver, delivery: &Delivery) -> Result<(), Notify
 
     let secret = match (password, password_file) {
         (Some(password), None) => password.clone(),
-        (None, Some(path)) => std::fs::read_to_string(path)
+        (None, Some(path)) => tokio::fs::read_to_string(path)
+            .await
             .map(|content| content.trim_end().to_string())
             .map_err(|err| NotifyError::permanent(format!("reading password file: {err}")))?,
         _ => return Err(NotifyError::permanent("invalid email credentials")),
@@ -64,21 +65,24 @@ pub async fn send(receiver: &Receiver, delivery: &Delivery) -> Result<(), Notify
         crate::config::SmtpAuth::Login => Mechanism::Login,
     };
 
-    let parameters = TlsParameters::new_rustls(smtp.clone())
-        .map_err(|err| NotifyError::permanent(format!("TLS setup failed: {err}")))?;
-    let tls = match tls {
-        crate::config::SmtpTls::Starttls => Tls::Required(parameters),
-        crate::config::SmtpTls::Tls => Tls::Wrapper(parameters),
-    };
-
-    let transport: AsyncSmtpTransport<Tokio1Executor> =
-        AsyncSmtpTransport::<Tokio1Executor>::builder_dangerous(smtp)
-            .port(*port)
-            .tls(tls)
-            .credentials(Credentials::new(username.clone(), secret))
-            .authentication(vec![mechanism])
-            .timeout(Some(common.timeout))
-            .build();
+    let mut builder = AsyncSmtpTransport::<Tokio1Executor>::builder_dangerous(smtp)
+        .port(*port)
+        .credentials(Credentials::new(username.clone(), secret))
+        .authentication(vec![mechanism])
+        .timeout(Some(common.timeout));
+    match tls {
+        crate::config::SmtpTls::None => (),
+        crate::config::SmtpTls::Starttls | crate::config::SmtpTls::Tls => {
+            let parameters = TlsParameters::new_rustls(smtp.clone())
+                .map_err(|err| NotifyError::permanent(format!("TLS setup failed: {err}")))?;
+            let mode = match tls {
+                crate::config::SmtpTls::Starttls => Tls::Required(parameters),
+                _ => Tls::Wrapper(parameters),
+            };
+            builder = builder.tls(mode);
+        }
+    }
+    let transport = builder.build();
 
     transport.send(message).await.map_err(|err| NotifyError {
         transient: err.is_transient() || !err.is_permanent(),

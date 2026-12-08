@@ -23,7 +23,7 @@ The merge key is:
 - `key_patterns` defaults to the plugin-level value, which defaults to `["ip"]`. If the configured key pattern is unavailable, the plugin falls back to `ip` when present and otherwise rejects the action.
 - `filter_name` and `action_name` are intentionally not part of the key. Their names are preserved in the notification's `sources` field.
 - `merge_window` defaults to `1m`. Set it to `0s` to send immediately, or set it on an individual action for delayed recovery notifications that must not merge into an earlier alert.
-- Repeated events in a pending window increment `count`, update `last_seen` and append the source; they do not reset the timer.
+- Repeated events in a pending window increment `count`, update `last_seen` and append the source; they do not reset the timer. When an event joins an existing entry with a shorter `merge_window`, the earlier deadline wins and the title and message stay from the first event.
 - The window uses the plugin's local receive time. `Exec.time` is carried as `trigger_time` in the payload.
 
 ## Ignore whitelist
@@ -39,7 +39,7 @@ ignore:
       appname: ['^nginx(-edge)?$']
 ```
 
-Within one rule, non-empty fields are ANDed and values for one pattern are ORed. Rules are ORed. `cidr` accepts IP addresses and CIDR networks; `exact` and `regex` apply to string pattern values. Ignored events do not create pending state and are not delivered.
+Within one rule, non-empty fields are ANDed and values for one pattern are ORed. Rules are ORed. `cidr` accepts IP addresses and CIDR networks and also matches pattern values carrying a mask, such as `192.0.2.0/24`; `exact` and `regex` apply to string pattern values. Ignored events do not create pending state and are not delivered.
 
 ## Configuration
 
@@ -52,6 +52,7 @@ plugins:
       key_patterns: [ip]
       merge_scope: stream
       merge_window: 1m
+      state_dir: /var/lib/reaction
 
       receivers:
         webhook:
@@ -136,30 +137,33 @@ Common receiver options:
 | `retry` | `3` | Extra attempts; `0` retries until success or shutdown. |
 | `retry_delay` | `1s` | Initial backoff. |
 | `max_retry_delay` | `5m` | Backoff cap. |
-| `max_in_flight` | `4` | Per-receiver concurrency. |
+| `max_in_flight` | `4` | Concurrent deliveries per receiver. |
 | `title` | action title | Overrides the action title for this receiver. |
 | `message` | built-in | Overrides the action message for this receiver. |
 
-Email receivers accept `format: text` (default) or `format: html`; the rendered body is sent as `text/plain` or `text/html`. Telegram receivers accept `api_url` to replace the default `https://api.telegram.org` endpoint. All other HTTP receivers already take their full URL through `url` or `webhook_url`.
+`state_dir` defaults to `/var/lib/reaction` and may be overridden by `REACTION_STATE_DIR`. Relative `password_file` paths resolve against this directory, never against the process working directory.
+
+Email receivers accept `format: text` (default) or `format: html`; the rendered body is sent as `text/plain` or `text/html`. `tls` accepts `starttls` (default), `tls` or `none` for relays without TLS. Telegram receivers accept `api_url` to replace the default `https://api.telegram.org` endpoint. `parse_mode` defaults to an empty value, which sends plain text; `MarkdownV2` and `HTML` escape the rendered title and message so that IP addresses and punctuation are not rejected. All other HTTP receivers already take their full URL through `url` or `webhook_url`; an Alertmanager URL without a path is completed with `/api/v2/alerts`.
 
 Duration syntax is reaction's own format, for example `500ms`, `10s`, `1m` or `1h`.
 
 ## Message placeholders
 
-Both `title` and `message` use reaction's `<pattern>` syntax. Built-in placeholders are `<stream>`, `<filter>`, `<action>`, `<count>`, `<first_seen>`, `<last_seen>`, `<trigger_time>`, `<sources>` and `<event_id>`. Unknown placeholders are left unchanged. Generic webhooks may also place these names inside a JSON `body` object; values are JSON-encoded, not raw-interpolated. Rendering is centralized in one context, so reading title and body templates from files can be added later without changing receiver modules.
+Both `title` and `message` use reaction's `<pattern>` syntax. Built-in placeholders are `<stream>`, `<filter>`, `<action>`, `<count>`, `<first_seen>`, `<last_seen>`, `<trigger_time>`, `<sources>` and `<event_id>`. Unknown placeholders are left unchanged. Generic webhooks may also place these names inside a JSON `body` object; values are JSON-encoded, not raw-interpolated. Body templates resolve pattern values as `<ip>`, `<key.ip>` and `<values.ip>`, plus every notification field. Rendering is centralized in one context, so reading title and body templates from files can be added later without changing receiver modules.
 
 ## Delivery and state
 
-- Each receiver has an independent bounded queue and worker pool, so a slow SMTP server does not block webhooks.
-- Transient errors are retried with capped exponential backoff. Permanent errors are not retried.
-- `retry: 0` keeps retrying until success or plugin shutdown.
-- Pending merge state is stored in `pending.json`; delivery state is appended to `deliveries.jsonl` in the plugin working directory and fsynced. Both are replayed on restart.
+- Each receiver has an independent bounded queue and `max_in_flight` workers, so a slow SMTP server does not block webhooks.
+- Transient errors are retried with capped exponential backoff. Permanent errors are not retried. Channels that report failures inside an HTTP 200 response (DingTalk `errcode`, Feishu `code`) are treated as failures.
+- `retry: 0` keeps retrying until success or plugin shutdown. The attempt counter is persisted, so a restart does not reset the retry budget.
+- Pending merge state is stored in `pending.json`; delivery state is appended to `deliveries.jsonl` in `state_dir` and fsynced. Both are replayed on restart, and the delivery log is compacted to one record per live delivery.
 - Every notification carries an `event_id` so receivers can deduplicate occasional at-least-once repeats.
 
 ## Deployment
 
 - The plugin path must be absolute. In containers set `systemd: false` because `run0` is unavailable.
 - The plugin needs outbound network access for HTTP and SMTP channels.
+- `state_dir` defaults to `/var/lib/reaction`, which systemd and the Compose example already provide; mount or create it when running the plugin elsewhere.
 - Store SMTP secrets in a file protected from group and other access. Tokens and passwords are never logged.
 
 ## Testing
@@ -171,4 +175,4 @@ cargo build --locked --release --workspace
 docker build --check -f Dockerfile.release .
 ```
 
-Tests use in-process HTTP servers and do not require external notification services. Integration configuration lives in `tests/test-conf/test-notify.jsonnet`.
+Tests use in-process HTTP and SMTP servers and do not require external notification services. Integration configuration lives in `tests/test-conf/test-notify.jsonnet` and is loaded by `tests/conf_load.rs`.

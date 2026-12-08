@@ -11,12 +11,12 @@ pub async fn send(
     common: &Common,
 ) -> Result<(), NotifyError> {
     let notification = &delivery.notification;
-    let mut labels: Map<String, Value> = notification["key"]
-        .as_object()
-        .cloned()
-        .unwrap_or_default()
-        .into_iter()
-        .collect();
+    let mut labels: Map<String, Value> = Map::new();
+    if let Some(key) = notification["key"].as_object() {
+        for (name, value) in key {
+            labels.insert(sanitize_label(name), value.clone());
+        }
+    }
     labels.insert("source".into(), json!("reaction"));
     labels.insert("stream".into(), notification["stream"].clone());
     labels.insert("filter".into(), notification["filter"].clone());
@@ -38,7 +38,7 @@ pub async fn send(
     request_json(
         client,
         "POST",
-        url,
+        &alerts_url(url),
         &Default::default(),
         &body,
         common.timeout,
@@ -46,8 +46,38 @@ pub async fn send(
     .await
 }
 
+/// Pattern names are not guaranteed to be valid Prometheus label names.
+fn sanitize_label(name: &str) -> String {
+    let mut label: String = name
+        .chars()
+        .map(|character| {
+            if character.is_ascii_alphanumeric() || character == '_' {
+                character
+            } else {
+                '_'
+            }
+        })
+        .collect();
+    if label.is_empty() || label.starts_with(|character: char| character.is_ascii_digit()) {
+        label.insert(0, '_');
+    }
+    label
+}
+
+/// Completes a bare Alertmanager address with its alerts API path.
+fn alerts_url(base: &str) -> String {
+    match reqwest::Url::parse(base) {
+        Ok(mut url) if url.path().is_empty() || url.path() == "/" => {
+            url.set_path("/api/v2/alerts");
+            url.to_string()
+        }
+        _ => base.to_string(),
+    }
+}
+
 #[cfg(test)]
 mod tests {
+    use super::{alerts_url, sanitize_label};
     use crate::{
         event::{MergeKey, MergeScope, RenderContext, RenderInput},
         store::Delivery,
@@ -82,5 +112,29 @@ mod tests {
         let notification = &delivery.notification;
         assert_eq!(notification["key"]["ip"], "192.0.2.10");
         assert_eq!(notification["count"], 2);
+    }
+
+    #[test]
+    fn bare_url_gets_the_alerts_api_path() {
+        assert_eq!(
+            alerts_url("http://alertmanager.example.com:9093"),
+            "http://alertmanager.example.com:9093/api/v2/alerts"
+        );
+        assert_eq!(
+            alerts_url("http://alertmanager.example.com:9093/"),
+            "http://alertmanager.example.com:9093/api/v2/alerts"
+        );
+        assert_eq!(
+            alerts_url("http://alertmanager.example.com:9093/custom"),
+            "http://alertmanager.example.com:9093/custom"
+        );
+    }
+
+    #[test]
+    fn label_names_are_sanitized() {
+        assert_eq!(sanitize_label("ip"), "ip");
+        assert_eq!(sanitize_label("app.name"), "app_name");
+        assert_eq!(sanitize_label("user-name"), "user_name");
+        assert_eq!(sanitize_label("2fa"), "_2fa");
     }
 }

@@ -1,4 +1,4 @@
-use std::collections::BTreeMap;
+use std::{collections::BTreeMap, sync::OnceLock};
 
 use chrono::{DateTime, Utc};
 use regex::Regex;
@@ -55,6 +55,11 @@ impl MergeKey {
     }
 }
 
+fn placeholder_regex() -> &'static Regex {
+    static REGEX: OnceLock<Regex> = OnceLock::new();
+    REGEX.get_or_init(|| Regex::new(r"<([A-Za-z0-9_.-]+)>").expect("static placeholder regex"))
+}
+
 fn fnv1a64(input: &str) -> u64 {
     let mut hash = 0xcbf29ce484222325u64;
     for byte in input.bytes() {
@@ -81,6 +86,7 @@ pub struct RenderInput {
 #[derive(Debug, Clone)]
 pub struct RenderContext {
     pub values: BTreeMap<String, String>,
+    pattern_values: BTreeMap<String, String>,
     pub key: MergeKey,
     pub sources: Vec<String>,
     pub count: u32,
@@ -105,6 +111,7 @@ impl RenderContext {
             trigger_time,
         } = input;
         let event_id = key.event_id(&first_seen);
+        let pattern_values = values.clone();
         let mut all = values;
         all.insert("stream".into(), stream);
         all.insert("filter".into(), filter);
@@ -118,6 +125,7 @@ impl RenderContext {
 
         Self {
             values: all,
+            pattern_values,
             key,
             sources,
             count,
@@ -129,15 +137,15 @@ impl RenderContext {
     }
 
     pub fn render(&self, template: &str) -> String {
-        let re = Regex::new(r"<([A-Za-z0-9_.-]+)>").expect("static placeholder regex");
-        re.replace_all(template, |captures: &regex::Captures| {
-            self.values
-                .get(&captures[1])
-                .map(String::as_str)
-                .unwrap_or(&captures[0])
-                .to_string()
-        })
-        .into_owned()
+        placeholder_regex()
+            .replace_all(template, |captures: &regex::Captures| {
+                self.values
+                    .get(&captures[1])
+                    .map(String::as_str)
+                    .unwrap_or(&captures[0])
+                    .to_string()
+            })
+            .into_owned()
     }
 
     pub fn default_message(&self) -> String {
@@ -167,6 +175,7 @@ impl RenderContext {
             "filter": self.values.get("filter"),
             "action": self.values.get("action"),
             "key": key,
+            "values": self.pattern_values,
             "sources": self.sources,
             "count": self.count,
             "title": title,
@@ -225,6 +234,7 @@ mod tests {
         assert_eq!(notification["title"], "reaction: ssh alert");
         assert_eq!(notification["count"], 2);
         assert_eq!(notification["key"]["ip"], "192.0.2.10");
+        assert_eq!(notification["values"]["ip"], "192.0.2.10");
         assert_eq!(notification["message"], "hello");
     }
 }

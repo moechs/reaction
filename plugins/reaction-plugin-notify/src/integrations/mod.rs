@@ -99,6 +99,23 @@ pub async fn request_json(
     body: &serde_json::Value,
     timeout: std::time::Duration,
 ) -> Result<(), NotifyError> {
+    request_json_response(client, method, url, headers, body, timeout)
+        .await
+        .map(|_| ())
+}
+
+/// Sends a JSON request and returns the decoded response body.
+///
+/// A successful HTTP status with a non-JSON body yields [`serde_json::Value::Null`].
+/// Channels that report errors inside a 200 response parse the returned value.
+pub async fn request_json_response(
+    client: &Client,
+    method: &str,
+    url: &str,
+    headers: &BTreeMap<String, String>,
+    body: &serde_json::Value,
+    timeout: std::time::Duration,
+) -> Result<serde_json::Value, NotifyError> {
     let method = Method::from_bytes(method.to_ascii_uppercase().as_bytes())
         .map_err(|_| NotifyError::permanent("unsupported HTTP method"))?;
     let mut request = client
@@ -119,7 +136,12 @@ pub async fn request_json(
             NotifyError::transient("request error")
         }
     })?;
-    check_status(response.status())
+    check_status(response.status())?;
+    let text = response
+        .text()
+        .await
+        .map_err(|err| NotifyError::transient(format!("reading HTTP response: {err}")))?;
+    Ok(serde_json::from_str(&text).unwrap_or(serde_json::Value::Null))
 }
 
 pub fn check_status(status: StatusCode) -> Result<(), NotifyError> {

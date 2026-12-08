@@ -40,6 +40,13 @@ impl DispatchHub {
         )
     }
 
+    pub fn is_in_flight(&self, id: &str) -> bool {
+        self.in_flight
+            .lock()
+            .expect("dispatch in-flight lock is not poisoned")
+            .contains(id)
+    }
+
     pub fn enqueue(&self, delivery: Delivery) {
         let mut in_flight = self
             .in_flight
@@ -94,15 +101,20 @@ impl Dispatcher {
             let Some(queue) = queues.remove(name) else {
                 continue;
             };
-            let token = shutdown.token();
-            let receiver = receiver.clone();
-            let store = store.clone();
-            let hub = hub.clone();
-            let client = client.clone();
-            let name = name.clone();
-            tokio::spawn(async move {
-                worker(name, receiver, queue, hub, store, token, client).await;
-            });
+            let queue = Arc::new(Mutex::new(queue));
+            let workers = receiver.common().max_in_flight.max(1);
+            for _ in 0..workers {
+                let token = shutdown.token();
+                let receiver = receiver.clone();
+                let store = store.clone();
+                let hub = hub.clone();
+                let client = client.clone();
+                let name = name.clone();
+                let queue = queue.clone();
+                tokio::spawn(async move {
+                    worker(name, receiver, queue, hub, store, token, client).await;
+                });
+            }
         }
     }
 }
@@ -110,21 +122,28 @@ impl Dispatcher {
 async fn worker(
     name: String,
     receiver: Receiver,
-    mut queue: mpsc::Receiver<Delivery>,
+    queue: Arc<Mutex<mpsc::Receiver<Delivery>>>,
     hub: DispatchHub,
     store: Arc<Mutex<Store>>,
     shutdown: reaction_plugin::shutdown::ShutdownToken,
     client: Client,
 ) {
     loop {
-        tokio::select! {
+        let delivery = tokio::select! {
             biased;
             _ = shutdown.wait() => break,
-            Some(delivery) = queue.recv() => {
-                process(&name, &receiver, delivery, &hub, &store, &shutdown, &client).await;
-            }
-        }
+            delivery = next_delivery(&queue) => match delivery {
+                Some(delivery) => delivery,
+                None => break,
+            },
+        };
+        process(&name, &receiver, delivery, &hub, &store, &shutdown, &client).await;
     }
+}
+
+/// Waits for the next delivery while letting idle workers share the queue.
+async fn next_delivery(queue: &Mutex<mpsc::Receiver<Delivery>>) -> Option<Delivery> {
+    queue.lock().await.recv().await
 }
 
 async fn process(
