@@ -3,10 +3,7 @@ use std::{env::set_current_dir, time::Duration};
 use assert_fs::TempDir;
 use reaction_plugin::{ActionConfig, Exec, PluginInfo, StreamConfig};
 use serde_json::json;
-use tokio::{
-    fs,
-    time::timeout,
-};
+use tokio::{fs, time::timeout};
 use treedb::time::now;
 
 use crate::{
