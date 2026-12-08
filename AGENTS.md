@@ -40,7 +40,8 @@ Repository features:
 
 - `Dockerfile.release`: production image; includes all shipped binaries, `config/docker.yml`, `LICENSE` and runtime dependencies.
 - `docker-compose.example.yml`: deployment example with host networking, `NET_ADMIN` and an optional restricted Docker socket proxy.
-- `.github/workflows/docker-publish.yml`: multi-architecture image workflow triggered by `main` and `v*` tags.
+- `.github/workflows/ci.yml`: runs the gates (fmt, clippy, test, release build) on pull requests and pushes; on `main` and `v*` tags it builds and pushes the multi-architecture image only after the gates pass, and validates the tag against the `Cargo.toml` version.
+- `.github/renovate.json5`: automates non-breaking dependency and GitHub Actions updates; breaking (`major` and `0.x` minor) updates and the pinned Rust toolchain stay manual.
 - Plugin paths must be absolute. Plugins running inside containers need `systemd: false` because `run0` is unavailable.
 - Default paths: config `/etc/reaction`, state `/var/lib/reaction`, socket `/run/reaction/reaction.sock`.
 - Firewall plugins need host networking and `CAP_NET_ADMIN`; iptables must use the nft backend.
