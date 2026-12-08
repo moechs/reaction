@@ -127,6 +127,7 @@ $ sudo systemctl enable --now reaction.service
             "reaction-plugin-httpban",
             "reaction-plugin-ipset",
             "reaction-plugin-nftables",
+            "reaction-plugin-notify",
             "reaction-plugin-syslog",
             "reaction-plugin-virtual",
         ]
@@ -158,6 +159,7 @@ $ sudo systemctl enable --now reaction.service
             "reaction-plugin-httpban",
             "reaction-plugin-ipset",
             "reaction-plugin-nftables",
+            "reaction-plugin-notify",
             "reaction-plugin-syslog",
         ]
         for deb in debs:

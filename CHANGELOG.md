@@ -1,5 +1,9 @@
 ## Changelog
 
+## Unreleased
+
+- Add `reaction-plugin-notify`, an action plugin that merges repeated events by pattern values and stream scope, then sends notifications to generic webhooks, Alertmanager, Slack, DingTalk, Feishu, Telegram and authenticated SMTP email.
+
 ## v3.4.1
 
 - Upgrade the Rust toolchain to 1.100.1 and refresh dependencies, including remoc 0.20, serde-saphyr 3, notify 9 and bollard 0.22.

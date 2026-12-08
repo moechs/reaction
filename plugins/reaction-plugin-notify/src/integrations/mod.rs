@@ -1,0 +1,129 @@
+pub mod alertmanager;
+pub mod dingtalk;
+pub mod email;
+pub mod feishu;
+pub mod slack;
+pub mod telegram;
+pub mod webhook;
+
+use std::collections::BTreeMap;
+
+use reqwest::{Client, Method, StatusCode};
+
+use crate::{config::Receiver, store::Delivery};
+
+#[derive(Debug)]
+pub struct NotifyError {
+    pub transient: bool,
+    pub message: String,
+}
+
+impl NotifyError {
+    pub fn transient(message: impl Into<String>) -> Self {
+        Self {
+            transient: true,
+            message: message.into(),
+        }
+    }
+
+    pub fn permanent(message: impl Into<String>) -> Self {
+        Self {
+            transient: false,
+            message: message.into(),
+        }
+    }
+}
+
+pub async fn send(
+    receiver: &Receiver,
+    delivery: &Delivery,
+    client: &Client,
+) -> Result<(), NotifyError> {
+    match receiver {
+        Receiver::Webhook {
+            common,
+            url,
+            method,
+            headers,
+            body,
+        } => {
+            webhook::send(
+                url,
+                method,
+                headers,
+                body.as_ref(),
+                delivery,
+                client,
+                common,
+            )
+            .await
+        }
+        Receiver::Alertmanager { common, url } => {
+            alertmanager::send(url, delivery, client, common).await
+        }
+        Receiver::Slack {
+            common,
+            webhook_url,
+        } => slack::send(webhook_url, delivery, client, common).await,
+        Receiver::Dingtalk {
+            common,
+            webhook_url,
+            secret,
+        } => dingtalk::send(webhook_url, secret.as_deref(), delivery, client, common).await,
+        Receiver::Feishu {
+            common,
+            webhook_url,
+            secret,
+        } => feishu::send(webhook_url, secret.as_deref(), delivery, client, common).await,
+        Receiver::Telegram {
+            common,
+            bot_token,
+            chat_id,
+            parse_mode,
+        } => telegram::send(bot_token, chat_id, parse_mode, delivery, client, common).await,
+        Receiver::Email { .. } => email::send(receiver, delivery).await,
+    }
+}
+
+pub async fn request_json(
+    client: &Client,
+    method: &str,
+    url: &str,
+    headers: &BTreeMap<String, String>,
+    body: &serde_json::Value,
+    timeout: std::time::Duration,
+) -> Result<(), NotifyError> {
+    let method = Method::from_bytes(method.to_ascii_uppercase().as_bytes())
+        .map_err(|_| NotifyError::permanent("unsupported HTTP method"))?;
+    let mut request = client
+        .request(method, url)
+        .timeout(timeout)
+        .header("content-type", "application/json")
+        .json(body);
+    for (name, value) in headers {
+        request = request.header(name, value);
+    }
+
+    let response = request.send().await.map_err(|err| {
+        if err.is_timeout() {
+            NotifyError::transient("request timeout")
+        } else if err.is_connect() {
+            NotifyError::transient("connection error")
+        } else {
+            NotifyError::transient("request error")
+        }
+    })?;
+    check_status(response.status())
+}
+
+pub fn check_status(status: StatusCode) -> Result<(), NotifyError> {
+    if status.is_success() {
+        return Ok(());
+    }
+    let code = status.as_u16();
+    let transient = code == 408 || code == 429 || status.is_server_error();
+    Err(NotifyError {
+        transient,
+        message: format!("HTTP status {code}"),
+    })
+}

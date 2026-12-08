@@ -8,12 +8,13 @@ A common usage is to scan ssh and webserver logs, and to ban hosts that cause mu
 
 This repository is a fork of [reaction](https://framagit.org/ppom/reaction), maintained independently as the 3.x series. Prebuilt multi-architecture images are published on Docker Hub as [`moechs/reaction`](https://hub.docker.com/r/moechs/reaction); source and issue tracking are on [GitHub](https://github.com/moechs/reaction).
 
-This fork adds three input plugins and a host firewall action plugin:
+This fork adds three input plugins, a host firewall action plugin and a notification plugin:
 
 - `reaction-plugin-container`: feeds stdout/stderr from running containers into reaction streams via the Docker Engine API or Podman's Docker-compatible API. See [`plugins/reaction-plugin-container/README.md`](plugins/reaction-plugin-container/README.md).
 - `reaction-plugin-file`: follows text files and glob patterns, handling rotation, truncation and start position without an external `tail` process. See [`plugins/reaction-plugin-file/README.md`](plugins/reaction-plugin-file/README.md).
 - `reaction-plugin-syslog`: receives syslog messages over UDP or TCP and feeds them into reaction streams. See [`plugins/reaction-plugin-syslog/README.md`](plugins/reaction-plugin-syslog/README.md).
 - `reaction-plugin-hostfw`: owns one nftables table, manages IP lists and file watchers, and provides host firewall ban/unban actions. See [`plugins/reaction-plugin-hostfw/README.md`](plugins/reaction-plugin-hostfw/README.md).
+- `reaction-plugin-notify`: merges repeated events by pattern values and stream scope, then sends notifications to webhooks, chat platforms and authenticated SMTP. See [`plugins/reaction-plugin-notify/README.md`](plugins/reaction-plugin-notify/README.md).
 
 The published image also includes these upstream plugins:
 

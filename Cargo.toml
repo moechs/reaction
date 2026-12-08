@@ -89,6 +89,7 @@ members = [
 	"plugins/reaction-plugin-httpban",
 	"plugins/reaction-plugin-ipset",
 	"plugins/reaction-plugin-nftables",
+	"plugins/reaction-plugin-notify",
 	"plugins/reaction-plugin-file",
 	"plugins/reaction-plugin-hostfw",
 	"plugins/reaction-plugin-syslog",

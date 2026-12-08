@@ -1,0 +1,224 @@
+use std::collections::BTreeMap;
+
+use chrono::{DateTime, Utc};
+use regex::Regex;
+use serde::{Deserialize, Serialize};
+use serde_json::json;
+
+#[derive(
+    Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize,
+)]
+#[serde(rename_all = "lowercase")]
+pub enum MergeScope {
+    #[default]
+    Stream,
+    Global,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+pub struct MergeKey {
+    pub scope: MergeScope,
+    pub values: Vec<(String, String)>,
+}
+
+impl MergeKey {
+    pub fn new(scope: MergeScope, values: BTreeMap<String, String>) -> Self {
+        Self {
+            scope,
+            values: values.into_iter().collect(),
+        }
+    }
+
+    pub fn canonical(&self) -> String {
+        let scope = match self.scope {
+            MergeScope::Stream => "stream",
+            MergeScope::Global => "global",
+        };
+        let values = self
+            .values
+            .iter()
+            .map(|(name, value)| format!("{name}={value}"))
+            .collect::<Vec<_>>()
+            .join(",");
+        format!("{scope}|{values}")
+    }
+
+    pub fn event_id(&self, first_seen: &DateTime<Utc>) -> String {
+        format!(
+            "{:016x}",
+            fnv1a64(&format!(
+                "{}|{}",
+                self.canonical(),
+                first_seen.timestamp_millis()
+            ))
+        )
+    }
+}
+
+fn fnv1a64(input: &str) -> u64 {
+    let mut hash = 0xcbf29ce484222325u64;
+    for byte in input.bytes() {
+        hash ^= byte as u64;
+        hash = hash.wrapping_mul(0x100000001b3);
+    }
+    hash
+}
+
+#[derive(Debug, Clone)]
+pub struct RenderInput {
+    pub key: MergeKey,
+    pub values: BTreeMap<String, String>,
+    pub stream: String,
+    pub filter: String,
+    pub action: String,
+    pub sources: Vec<String>,
+    pub count: u32,
+    pub first_seen: DateTime<Utc>,
+    pub last_seen: DateTime<Utc>,
+    pub trigger_time: DateTime<Utc>,
+}
+
+#[derive(Debug, Clone)]
+pub struct RenderContext {
+    pub values: BTreeMap<String, String>,
+    pub key: MergeKey,
+    pub sources: Vec<String>,
+    pub count: u32,
+    pub first_seen: DateTime<Utc>,
+    pub last_seen: DateTime<Utc>,
+    pub trigger_time: DateTime<Utc>,
+    pub event_id: String,
+}
+
+impl RenderContext {
+    pub fn new(input: RenderInput) -> Self {
+        let RenderInput {
+            key,
+            values,
+            stream,
+            filter,
+            action,
+            sources,
+            count,
+            first_seen,
+            last_seen,
+            trigger_time,
+        } = input;
+        let event_id = key.event_id(&first_seen);
+        let mut all = values;
+        all.insert("stream".into(), stream);
+        all.insert("filter".into(), filter);
+        all.insert("action".into(), action);
+        all.insert("count".into(), count.to_string());
+        all.insert("first_seen".into(), first_seen.to_rfc3339());
+        all.insert("last_seen".into(), last_seen.to_rfc3339());
+        all.insert("trigger_time".into(), trigger_time.to_rfc3339());
+        all.insert("sources".into(), sources.join(", "));
+        all.insert("event_id".into(), event_id.clone());
+
+        Self {
+            values: all,
+            key,
+            sources,
+            count,
+            first_seen,
+            last_seen,
+            trigger_time,
+            event_id,
+        }
+    }
+
+    pub fn render(&self, template: &str) -> String {
+        let re = Regex::new(r"<([A-Za-z0-9_.-]+)>").expect("static placeholder regex");
+        re.replace_all(template, |captures: &regex::Captures| {
+            self.values
+                .get(&captures[1])
+                .map(String::as_str)
+                .unwrap_or(&captures[0])
+                .to_string()
+        })
+        .into_owned()
+    }
+
+    pub fn default_message(&self) -> String {
+        if self.values.contains_key("ip") {
+            self.render("<stream>: <ip> count=<count>")
+        } else {
+            self.render("<stream>: <action> count=<count>")
+        }
+    }
+
+    pub fn notification(&self, message: &str) -> serde_json::Value {
+        let scope = match self.key.scope {
+            MergeScope::Stream => "stream",
+            MergeScope::Global => "global",
+        };
+        let key = self.key.values.iter().cloned().collect::<BTreeMap<_, _>>();
+
+        json!({
+            "source": "reaction",
+            "event_id": self.event_id,
+            "scope": scope,
+            "stream": self.values.get("stream"),
+            "filter": self.values.get("filter"),
+            "action": self.values.get("action"),
+            "key": key,
+            "sources": self.sources,
+            "count": self.count,
+            "first_seen": self.first_seen.to_rfc3339(),
+            "last_seen": self.last_seen.to_rfc3339(),
+            "trigger_time": self.trigger_time.to_rfc3339(),
+            "message": message,
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn ctx() -> RenderContext {
+        let mut values = BTreeMap::new();
+        values.insert("ip".into(), "192.0.2.10".into());
+        let now = Utc::now();
+        RenderContext::new(RenderInput {
+            key: MergeKey::new(MergeScope::Stream, values.clone()),
+            values,
+            stream: "ssh".into(),
+            filter: "failedlogin".into(),
+            action: "alert".into(),
+            sources: vec!["ssh.failedlogin.alert".into()],
+            count: 2,
+            first_seen: now,
+            last_seen: now,
+            trigger_time: now,
+        })
+    }
+
+    #[test]
+    fn render_replaces_known_placeholders_once() {
+        let ctx = ctx();
+        assert_eq!(
+            ctx.render("<stream>: <ip> count=<count>"),
+            "ssh: 192.0.2.10 count=2"
+        );
+        assert_eq!(ctx.render("<unknown>"), "<unknown>");
+    }
+
+    #[test]
+    fn event_id_is_stable() {
+        let ctx = ctx();
+        assert_eq!(ctx.event_id, ctx.key.event_id(&ctx.first_seen));
+        assert_eq!(ctx.event_id.len(), 16);
+    }
+
+    #[test]
+    fn notification_contains_merge_metadata() {
+        let ctx = ctx();
+        let notification = ctx.notification("hello");
+        assert_eq!(notification["source"], "reaction");
+        assert_eq!(notification["count"], 2);
+        assert_eq!(notification["key"]["ip"], "192.0.2.10");
+        assert_eq!(notification["message"], "hello");
+    }
+}

@@ -1,0 +1,81 @@
+use lettre::{
+    AsyncSmtpTransport, AsyncTransport, Message, Tokio1Executor,
+    message::Mailbox,
+    transport::smtp::{
+        authentication::{Credentials, Mechanism},
+        client::{Tls, TlsParameters},
+    },
+};
+
+use super::NotifyError;
+use crate::{config::Receiver, store::Delivery};
+
+pub async fn send(receiver: &Receiver, delivery: &Delivery) -> Result<(), NotifyError> {
+    let Receiver::Email {
+        common,
+        smtp,
+        port,
+        tls,
+        auth,
+        username,
+        password,
+        password_file,
+        from,
+        to,
+        subject,
+        ..
+    } = receiver
+    else {
+        return Err(NotifyError::permanent(
+            "email send called for another receiver",
+        ));
+    };
+
+    let secret = match (password, password_file) {
+        (Some(password), None) => password.clone(),
+        (None, Some(path)) => std::fs::read_to_string(path)
+            .map(|content| content.trim_end().to_string())
+            .map_err(|err| NotifyError::permanent(format!("reading password file: {err}")))?,
+        _ => return Err(NotifyError::permanent("invalid email credentials")),
+    };
+
+    let from: Mailbox = from
+        .parse()
+        .map_err(|err| NotifyError::permanent(format!("invalid from address: {err}")))?;
+    let mut builder = Message::builder().from(from).subject(subject.clone());
+    for address in to {
+        let mailbox: Mailbox = address
+            .parse()
+            .map_err(|err| NotifyError::permanent(format!("invalid recipient: {err}")))?;
+        builder = builder.to(mailbox);
+    }
+    let message = builder
+        .body(delivery.message.clone())
+        .map_err(|err| NotifyError::permanent(format!("building email: {err}")))?;
+
+    let mechanism = match auth {
+        crate::config::SmtpAuth::Login => Mechanism::Login,
+    };
+
+    let parameters = TlsParameters::new_rustls(smtp.clone())
+        .map_err(|err| NotifyError::permanent(format!("TLS setup failed: {err}")))?;
+    let tls = match tls {
+        crate::config::SmtpTls::Starttls => Tls::Required(parameters),
+        crate::config::SmtpTls::Tls => Tls::Wrapper(parameters),
+    };
+
+    let transport: AsyncSmtpTransport<Tokio1Executor> =
+        AsyncSmtpTransport::<Tokio1Executor>::builder_dangerous(smtp)
+            .port(*port)
+            .tls(tls)
+            .credentials(Credentials::new(username.clone(), secret))
+            .authentication(vec![mechanism])
+            .timeout(Some(common.timeout))
+            .build();
+
+    transport.send(message).await.map_err(|err| NotifyError {
+        transient: err.is_transient() || !err.is_permanent(),
+        message: format!("SMTP error: {err}"),
+    })?;
+    Ok(())
+}
