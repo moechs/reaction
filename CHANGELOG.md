@@ -1,6 +1,6 @@
 ## Changelog
 
-## Unreleased
+## v3.5.0
 
 - Add `reaction-plugin-notify`, an action plugin that merges repeated events by pattern values and stream scope, then sends notifications to generic webhooks, Alertmanager, Slack, DingTalk, Feishu, Telegram and authenticated SMTP email. Notifications support custom titles, explicit text or HTML email bodies, a configurable Telegram API URL, plaintext SMTP relays and an absolute, configurable state directory.
 

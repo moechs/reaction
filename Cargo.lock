@@ -4196,7 +4196,7 @@ dependencies = [
 
 [[package]]
 name = "reaction"
-version = "3.4.1"
+version = "3.5.0"
 dependencies = [
  "assert_cmd",
  "assert_fs",
