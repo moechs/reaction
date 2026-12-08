@@ -13,6 +13,7 @@ pub async fn send(
     let body = json!({
         "text": delivery.message,
         "attachments": [{
+            "title": delivery.title,
             "text": delivery.notification["sources"],
             "fields": [
                 {"title": "count", "value": delivery.notification["count"], "short": true},

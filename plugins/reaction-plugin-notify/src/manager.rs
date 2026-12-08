@@ -128,6 +128,9 @@ impl Manager {
                 }
             }
             entry.receivers.sort();
+            if entry.title.is_none() {
+                entry.title = event.settings.title.clone();
+            }
             if entry.message.is_none() {
                 entry.message = event.settings.message.clone();
             }
@@ -147,6 +150,7 @@ impl Manager {
                     trigger_time: event.trigger_time,
                     merge_window: event.settings.merge_window,
                     receivers: event.settings.receivers,
+                    title: event.settings.title,
                     message: event.settings.message,
                     merge_scope: event.settings.merge_scope,
                 },
@@ -211,19 +215,29 @@ impl Manager {
                 eprintln!("WARN notify: receiver {receiver_name} is no longer configured");
                 continue;
             };
-            let template = receiver
+            let title_template = receiver
+                .common()
+                .title
+                .as_deref()
+                .or(entry.title.as_deref());
+            let title = match title_template {
+                Some(template) => context.render(template),
+                None => context.default_title(),
+            };
+            let message_template = receiver
                 .common()
                 .message
                 .as_deref()
                 .or(entry.message.as_deref());
-            let message = match template {
+            let message = match message_template {
                 Some(template) => context.render(template),
                 None => context.default_message(),
             };
             let delivery = Delivery {
                 id: format!("{}-{}", context.event_id, receiver_name),
                 receiver: receiver_name.clone(),
-                notification: context.notification(&message),
+                notification: context.notification(&title, &message),
+                title,
                 message,
                 attempts: 0,
             };

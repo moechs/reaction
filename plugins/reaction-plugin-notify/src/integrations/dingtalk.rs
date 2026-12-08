@@ -27,8 +27,8 @@ pub async fn send(
     let body = json!({
         "msgtype": "markdown",
         "markdown": {
-            "title": "reaction alert",
-            "text": delivery.message,
+            "title": delivery.title,
+            "text": format!("{}\n{}", delivery.title, delivery.message),
         },
     });
     request_json(

@@ -148,7 +148,11 @@ impl RenderContext {
         }
     }
 
-    pub fn notification(&self, message: &str) -> serde_json::Value {
+    pub fn default_title(&self) -> String {
+        self.render("reaction: <stream> <action>")
+    }
+
+    pub fn notification(&self, title: &str, message: &str) -> serde_json::Value {
         let scope = match self.key.scope {
             MergeScope::Stream => "stream",
             MergeScope::Global => "global",
@@ -165,6 +169,7 @@ impl RenderContext {
             "key": key,
             "sources": self.sources,
             "count": self.count,
+            "title": title,
             "first_seen": self.first_seen.to_rfc3339(),
             "last_seen": self.last_seen.to_rfc3339(),
             "trigger_time": self.trigger_time.to_rfc3339(),
@@ -215,8 +220,9 @@ mod tests {
     #[test]
     fn notification_contains_merge_metadata() {
         let ctx = ctx();
-        let notification = ctx.notification("hello");
+        let notification = ctx.notification("reaction: ssh alert", "hello");
         assert_eq!(notification["source"], "reaction");
+        assert_eq!(notification["title"], "reaction: ssh alert");
         assert_eq!(notification["count"], 2);
         assert_eq!(notification["key"]["ip"], "192.0.2.10");
         assert_eq!(notification["message"], "hello");

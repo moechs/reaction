@@ -18,7 +18,7 @@ pub async fn send(
 ) -> Result<(), NotifyError> {
     let mut body = json!({
         "msg_type": "text",
-        "content": {"text": delivery.message},
+        "content": {"text": format!("{}\n{}", delivery.title, delivery.message)},
     });
     if let Some(secret) = secret {
         let timestamp = chrono::Utc::now().timestamp().to_string();

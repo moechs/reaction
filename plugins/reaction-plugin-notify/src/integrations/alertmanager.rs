@@ -25,6 +25,7 @@ pub async fn send(
     let body = json!([{
         "labels": labels,
         "annotations": {
+            "summary": delivery.title,
             "message": delivery.message,
             "sources": notification["sources"],
             "count": notification["count"],
@@ -73,7 +74,8 @@ mod tests {
         let delivery = Delivery {
             id: "x".into(),
             receiver: "am".into(),
-            notification: ctx.notification("hello"),
+            notification: ctx.notification("reaction: ssh alert", "hello"),
+            title: "reaction: ssh alert".into(),
             message: "hello".into(),
             attempts: 0,
         };

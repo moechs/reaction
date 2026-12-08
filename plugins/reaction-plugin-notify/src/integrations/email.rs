@@ -1,6 +1,6 @@
 use lettre::{
     AsyncSmtpTransport, AsyncTransport, Message, Tokio1Executor,
-    message::Mailbox,
+    message::{Mailbox, header::ContentType},
     transport::smtp::{
         authentication::{Credentials, Mechanism},
         client::{Tls, TlsParameters},
@@ -22,7 +22,7 @@ pub async fn send(receiver: &Receiver, delivery: &Delivery) -> Result<(), Notify
         password_file,
         from,
         to,
-        subject,
+        format,
         ..
     } = receiver
     else {
@@ -42,14 +42,21 @@ pub async fn send(receiver: &Receiver, delivery: &Delivery) -> Result<(), Notify
     let from: Mailbox = from
         .parse()
         .map_err(|err| NotifyError::permanent(format!("invalid from address: {err}")))?;
-    let mut builder = Message::builder().from(from).subject(subject.clone());
+    let mut builder = Message::builder()
+        .from(from)
+        .subject(delivery.title.clone());
     for address in to {
         let mailbox: Mailbox = address
             .parse()
             .map_err(|err| NotifyError::permanent(format!("invalid recipient: {err}")))?;
         builder = builder.to(mailbox);
     }
+    let content_type = match format {
+        crate::config::EmailFormat::Text => ContentType::TEXT_PLAIN,
+        crate::config::EmailFormat::Html => ContentType::TEXT_HTML,
+    };
     let message = builder
+        .header(content_type)
         .body(delivery.message.clone())
         .map_err(|err| NotifyError::permanent(format!("building email: {err}")))?;
 

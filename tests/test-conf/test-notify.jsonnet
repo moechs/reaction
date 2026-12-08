@@ -45,7 +45,7 @@
             password_file: 'smtp.password',
             from: 'reaction@example.com',
             to: ['ops@example.com'],
-            subject: 'reaction notification',
+            format: 'text',
           },
         },
       },
@@ -67,6 +67,7 @@
               options: {
                 receivers: ['webhook', 'slack', 'mail'],
                 key_patterns: ['ip'],
+                title: 'SSH alert: <ip>',
                 message: 'SSH alert: <ip> count=<count>',
               },
             },

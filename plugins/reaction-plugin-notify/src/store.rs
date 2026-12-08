@@ -29,6 +29,7 @@ pub struct PendingEntry {
     )]
     pub merge_window: Duration,
     pub receivers: Vec<String>,
+    pub title: Option<String>,
     pub message: Option<String>,
     pub merge_scope: MergeScope,
 }
@@ -48,6 +49,7 @@ pub struct Delivery {
     pub id: String,
     pub receiver: String,
     pub notification: serde_json::Value,
+    pub title: String,
     pub message: String,
     pub attempts: u32,
 }
@@ -207,6 +209,7 @@ mod tests {
             trigger_time: now,
             merge_window: Duration::from_secs(60),
             receivers: vec!["web".into()],
+            title: None,
             message: None,
             merge_scope: MergeScope::Stream,
         }
@@ -233,6 +236,7 @@ mod tests {
             id: "abc".into(),
             receiver: "web".into(),
             notification: serde_json::json!({"event_id":"abc"}),
+            title: "reaction: ssh alert".into(),
             message: "hello".into(),
             attempts: 0,
         };

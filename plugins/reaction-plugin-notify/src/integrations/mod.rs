@@ -79,8 +79,14 @@ pub async fn send(
             common,
             bot_token,
             chat_id,
+            api_url,
             parse_mode,
-        } => telegram::send(bot_token, chat_id, parse_mode, delivery, client, common).await,
+        } => {
+            telegram::send(
+                api_url, bot_token, chat_id, parse_mode, delivery, client, common,
+            )
+            .await
+        }
         Receiver::Email { .. } => email::send(receiver, delivery).await,
     }
 }

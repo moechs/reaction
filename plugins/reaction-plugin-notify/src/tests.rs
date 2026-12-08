@@ -149,6 +149,7 @@ fn settings(merge_window: Duration) -> ActionSettings {
         key_patterns: vec!["ip".into()],
         merge_scope: MergeScope::Stream,
         merge_window,
+        title: Some("reaction: <stream> alert".into()),
         message: None,
     }
 }
@@ -231,6 +232,7 @@ async fn zero_window_sends_immediately_and_merges_sources() {
     assert_eq!(requests.len(), 1);
     let body = &requests[0].body;
     assert_eq!(body["count"], 2);
+    assert_eq!(body["title"], "reaction: ssh alert");
     assert_eq!(body["key"]["ip"], "192.0.2.10");
     assert!(body["sources"].as_array().expect("sources").len() >= 2);
 

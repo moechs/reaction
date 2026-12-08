@@ -32,6 +32,7 @@ pub struct ActionSettings {
     pub key_patterns: Vec<String>,
     pub merge_scope: MergeScope,
     pub merge_window: Duration,
+    pub title: Option<String>,
     pub message: Option<String>,
 }
 
@@ -92,6 +93,7 @@ pub struct Common {
     #[serde(deserialize_with = "reaction_plugin::time::deser_duration")]
     pub max_retry_delay: Duration,
     pub max_in_flight: usize,
+    pub title: Option<String>,
     pub message: Option<String>,
 }
 
@@ -103,6 +105,7 @@ impl Default for Common {
             retry_delay: DEFAULT_RETRY_DELAY,
             max_retry_delay: DEFAULT_MAX_RETRY_DELAY,
             max_in_flight: DEFAULT_MAX_IN_FLIGHT,
+            title: None,
             message: None,
         }
     }
@@ -121,6 +124,14 @@ pub enum SmtpTls {
 pub enum SmtpAuth {
     #[default]
     Login,
+}
+
+#[derive(Debug, Clone, Copy, Default, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum EmailFormat {
+    #[default]
+    Text,
+    Html,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -163,6 +174,8 @@ pub enum Receiver {
         common: Common,
         bot_token: String,
         chat_id: String,
+        #[serde(default = "default_telegram_api_url")]
+        api_url: String,
         #[serde(default = "default_parse_mode")]
         parse_mode: String,
     },
@@ -181,8 +194,8 @@ pub enum Receiver {
         password_file: Option<String>,
         from: String,
         to: Vec<String>,
-        #[serde(default = "default_subject")]
-        subject: String,
+        #[serde(default)]
+        format: EmailFormat,
     },
 }
 
@@ -212,8 +225,8 @@ fn default_smtp_port() -> u16 {
     587
 }
 
-fn default_subject() -> String {
-    "reaction alert".into()
+fn default_telegram_api_url() -> String {
+    "https://api.telegram.org".into()
 }
 
 #[derive(Debug, Deserialize)]
@@ -256,6 +269,7 @@ struct RawActionOptions {
     merge_scope: Option<MergeScope>,
     #[serde(deserialize_with = "reaction_plugin::time::deser_opt_duration")]
     merge_window: Option<Duration>,
+    title: Option<String>,
     message: Option<String>,
 }
 
@@ -354,6 +368,7 @@ impl Config {
             key_patterns,
             merge_scope: raw.merge_scope.unwrap_or(self.merge_scope),
             merge_window: raw.merge_window.unwrap_or(self.merge_window),
+            title: raw.title,
             message: raw.message,
         })
     }
@@ -432,6 +447,7 @@ fn validate_receiver_keys(value: &serde_json::Value, name: &str) -> Result<(), S
         "retry_delay",
         "max_retry_delay",
         "max_in_flight",
+        "title",
         "message",
     ]);
     match receiver_type {
@@ -448,7 +464,7 @@ fn validate_receiver_keys(value: &serde_json::Value, name: &str) -> Result<(), S
         "feishu" => {
             allowed.extend(["webhook_url", "secret"]);
         }
-        "telegram" => allowed.extend(["bot_token", "chat_id", "parse_mode"]),
+        "telegram" => allowed.extend(["bot_token", "chat_id", "api_url", "parse_mode"]),
         "email" => allowed.extend([
             "smtp",
             "port",
@@ -459,7 +475,7 @@ fn validate_receiver_keys(value: &serde_json::Value, name: &str) -> Result<(), S
             "password_file",
             "from",
             "to",
-            "subject",
+            "format",
         ]),
         other => return Err(format!("receiver {name}: unknown type {other}")),
     };
@@ -502,13 +518,17 @@ fn validate_receiver(receiver: &Receiver, name: &str) -> Result<(), String> {
         Receiver::Dingtalk { webhook_url, .. } => validate_http_url(webhook_url, name)?,
         Receiver::Feishu { webhook_url, .. } => validate_http_url(webhook_url, name)?,
         Receiver::Telegram {
-            bot_token, chat_id, ..
+            bot_token,
+            chat_id,
+            api_url,
+            ..
         } => {
             if bot_token.is_empty() || chat_id.is_empty() {
                 return Err(format!(
                     "receiver {name}: bot_token and chat_id are required"
                 ));
             }
+            validate_http_url(api_url, name)?;
         }
         Receiver::Email {
             smtp,
@@ -597,6 +617,34 @@ mod tests {
         let json = r#"{"receivers":{"mail":{"type":"email","smtp":"smtp.example.com","username":"u","from":"a@b.c","to":["x@y.z"],"password":"p","password_file":"p"}}}"#;
         let result = Config::parse(options(json));
         assert!(result.is_err());
+    }
+
+    #[test]
+    fn telegram_accepts_custom_api_url_and_title() {
+        let config = Config::parse(options(
+            r#"{"receivers":{"tg":{"type":"telegram","bot_token":"token","chat_id":"chat","api_url":"https://tg.example.com","title":"custom <ip>"}}}"#,
+        ))
+        .expect("parse");
+        let Receiver::Telegram {
+            api_url, common, ..
+        } = &config.receivers["tg"]
+        else {
+            panic!("expected telegram receiver");
+        };
+        assert_eq!(api_url, "https://tg.example.com");
+        assert_eq!(common.title.as_deref(), Some("custom <ip>"));
+    }
+
+    #[test]
+    fn email_accepts_explicit_html_format() {
+        let config = Config::parse(options(
+            r#"{"receivers":{"mail":{"type":"email","smtp":"smtp.example.com","username":"u","password":"p","from":"a@b.c","to":["x@y.z"],"format":"html"}}}"#,
+        ))
+        .expect("parse");
+        let Receiver::Email { format, .. } = &config.receivers["mail"] else {
+            panic!("expected email receiver");
+        };
+        assert_eq!(*format, EmailFormat::Html);
     }
 
     #[test]

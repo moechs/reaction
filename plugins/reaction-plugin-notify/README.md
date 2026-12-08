@@ -81,7 +81,9 @@ plugins:
           type: telegram
           bot_token: "..."
           chat_id: "..."
+          api_url: https://api.telegram.org
           parse_mode: MarkdownV2
+          title: "reaction: <stream> <action>"
         mail:
           type: email
           smtp: smtp.example.com
@@ -92,7 +94,7 @@ plugins:
           password_file: smtp.password
           from: reaction@example.com
           to: [ops@example.com]
-          subject: reaction alert
+          format: text
 
 streams:
   ssh:
@@ -104,6 +106,7 @@ streams:
             options:
               receivers: [webhook, slack, mail]
               key_patterns: [ip]
+              title: "SSH alert: <ip>"
               message: "SSH alert: <ip> count=<count>"
           alert_expired:
             after: 10m
@@ -122,6 +125,7 @@ Action options:
 | `key_patterns` | plugin default | Pattern names forming the merge key. |
 | `merge_scope` | plugin default | `stream` or `global`. |
 | `merge_window` | plugin default | Duration string; `0s` sends immediately. |
+| `title` | `reaction: <stream> <action>` | Title template used by all receivers unless overridden. |
 | `message` | per-receiver default | Message template used by all receivers unless overridden. |
 
 Common receiver options:
@@ -133,13 +137,16 @@ Common receiver options:
 | `retry_delay` | `1s` | Initial backoff. |
 | `max_retry_delay` | `5m` | Backoff cap. |
 | `max_in_flight` | `4` | Per-receiver concurrency. |
+| `title` | action title | Overrides the action title for this receiver. |
 | `message` | built-in | Overrides the action message for this receiver. |
+
+Email receivers accept `format: text` (default) or `format: html`; the rendered body is sent as `text/plain` or `text/html`. Telegram receivers accept `api_url` to replace the default `https://api.telegram.org` endpoint. All other HTTP receivers already take their full URL through `url` or `webhook_url`.
 
 Duration syntax is reaction's own format, for example `500ms`, `10s`, `1m` or `1h`.
 
 ## Message placeholders
 
-Templates use reaction's `<pattern>` syntax. Built-in placeholders are `<stream>`, `<filter>`, `<action>`, `<count>`, `<first_seen>`, `<last_seen>`, `<trigger_time>`, `<sources>` and `<event_id>`. Unknown placeholders are left unchanged. Generic webhooks may also place these names inside a JSON `body` object; values are JSON-encoded, not raw-interpolated.
+Both `title` and `message` use reaction's `<pattern>` syntax. Built-in placeholders are `<stream>`, `<filter>`, `<action>`, `<count>`, `<first_seen>`, `<last_seen>`, `<trigger_time>`, `<sources>` and `<event_id>`. Unknown placeholders are left unchanged. Generic webhooks may also place these names inside a JSON `body` object; values are JSON-encoded, not raw-interpolated. Rendering is centralized in one context, so reading title and body templates from files can be added later without changing receiver modules.
 
 ## Delivery and state
 
