@@ -5,7 +5,7 @@ use reaction_plugin::{ActionConfig, Exec, PluginInfo, StreamConfig};
 use serde_json::json;
 use tokio::{
     fs,
-    time::{sleep, timeout},
+    time::timeout,
 };
 use treedb::time::now;
 
@@ -265,22 +265,31 @@ async fn receive_only_node_keeps_running() {
     plugin_b.start().await.unwrap();
     let mut stream_b = streams_b.remove(0);
 
-    sleep(Duration::from_millis(200)).await;
-
     let time = now().into();
-    action_a
-        .tx
-        .send(Exec {
-            match_: vec!["test1".into()],
-            time,
-        })
-        .await
-        .unwrap();
+    let mut received = None;
+    // Re-send until a copy is delivered: the inter-node QUIC connection may not
+    // accept the first message. Every copy carries the same timestamp, so any
+    // delivered message satisfies the assertion below.
+    for _ in 0..10 {
+        action_a
+            .tx
+            .send(Exec {
+                match_: vec!["test1".into()],
+                time,
+            })
+            .await
+            .unwrap();
 
-    let received = timeout(Duration::from_secs(5), stream_b.stream.recv())
-        .await
-        .expect("receive-only node stayed running")
-        .expect("stream stayed open");
+        match timeout(Duration::from_millis(500), stream_b.stream.recv()).await {
+            Ok(Ok(msg)) => {
+                received = Some(msg);
+                break;
+            }
+            Ok(Err(_)) => panic!("stream stayed open"),
+            Err(_) => {}
+        }
+    }
+    let received = received.expect("receive-only node stayed running");
     assert_eq!(received, Some(("from a: test1".into(), time)));
 
     plugin_a.close().await.unwrap();
