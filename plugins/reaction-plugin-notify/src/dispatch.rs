@@ -205,11 +205,20 @@ fn backoff(base: Duration, max: Duration, attempt: u32, id: &str) -> Duration {
     let shift = attempt.saturating_sub(1).min(16);
     let multiplier = 1u32.checked_shl(shift).unwrap_or(u32::MAX);
     let mut delay = base.checked_mul(multiplier).unwrap_or(max).min(max);
-    let jitter_ms = (id.len() as u64 * 37 + attempt as u64 * 11) % 200;
     delay = delay
-        .checked_add(Duration::from_millis(jitter_ms))
+        .checked_add(Duration::from_millis(jitter_ms(id, attempt)))
         .unwrap_or(max);
     delay.min(max)
+}
+
+/// Spreads retries of different deliveries so they do not hit a receiver together.
+fn jitter_ms(id: &str, attempt: u32) -> u64 {
+    let mut hash = 0xcbf29ce484222325u64;
+    for byte in id.bytes().chain(attempt.to_le_bytes()) {
+        hash ^= u64::from(byte);
+        hash = hash.wrapping_mul(0x100000001b3);
+    }
+    hash % 200
 }
 
 #[cfg(test)]

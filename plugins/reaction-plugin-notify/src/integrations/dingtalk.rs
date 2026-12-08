@@ -4,7 +4,7 @@ use reqwest::Client;
 use serde_json::{Value, json};
 use sha2::Sha256;
 
-use super::{NotifyError, request_json_response};
+use super::{NotifyError, request_json_response, response_code};
 use crate::{config::Common, store::Delivery};
 
 type HmacSha256 = Hmac<Sha256>;
@@ -69,20 +69,24 @@ fn percent_encode(sign: &str) -> String {
 }
 
 fn check_response(response: &Value) -> Result<(), NotifyError> {
-    match response.get("errcode").and_then(Value::as_i64) {
-        Some(0) | None => Ok(()),
-        Some(code) => {
-            let message = response
-                .get("errmsg")
-                .and_then(Value::as_str)
-                .unwrap_or("unknown error");
-            Err(NotifyError {
-                // 130101 is DingTalk's rate limit.
-                transient: code == 130101,
-                message: format!("dingtalk error {code}: {message}"),
-            })
-        }
+    let Some(code) = response_code(response, "errcode") else {
+        // A 200 without a status field means the answer did not come from DingTalk.
+        return Err(NotifyError::transient(
+            "dingtalk response has no errcode field",
+        ));
+    };
+    if code == 0 {
+        return Ok(());
     }
+    let message = response
+        .get("errmsg")
+        .and_then(Value::as_str)
+        .unwrap_or("unknown error");
+    Err(NotifyError {
+        // 130101 is DingTalk's rate limit.
+        transient: code == 130101,
+        message: format!("dingtalk error {code}: {message}"),
+    })
 }
 
 #[cfg(test)]
@@ -111,7 +115,12 @@ mod tests {
     #[test]
     fn response_errors_are_classified() {
         assert!(check_response(&serde_json::json!({"errcode": 0})).is_ok());
-        assert!(check_response(&serde_json::json!({})).is_ok());
+        assert!(check_response(&serde_json::json!({"errcode": "0"})).is_ok());
+        assert!(
+            check_response(&serde_json::json!({}))
+                .unwrap_err()
+                .transient
+        );
         assert!(
             !check_response(&serde_json::json!({"errcode": 310000}))
                 .unwrap_err()

@@ -4,7 +4,7 @@ use reqwest::Client;
 use serde_json::{Value, json};
 use sha2::Sha256;
 
-use super::{NotifyError, request_json_response};
+use super::{NotifyError, request_json_response, response_code};
 use crate::{config::Common, store::Delivery};
 
 type HmacSha256 = Hmac<Sha256>;
@@ -49,20 +49,22 @@ fn sign(secret: &str, timestamp: &str) -> Result<String, NotifyError> {
 }
 
 fn check_response(response: &Value) -> Result<(), NotifyError> {
-    match response.get("code").and_then(Value::as_i64) {
-        Some(0) | None => Ok(()),
-        Some(code) => {
-            let message = response
-                .get("msg")
-                .and_then(Value::as_str)
-                .unwrap_or("unknown error");
-            Err(NotifyError {
-                // 11232 is Feishu's frequency limit.
-                transient: code == 11232,
-                message: format!("feishu error {code}: {message}"),
-            })
-        }
+    let Some(code) = response_code(response, "code") else {
+        // A 200 without a status field means the answer did not come from Feishu.
+        return Err(NotifyError::transient("feishu response has no code field"));
+    };
+    if code == 0 {
+        return Ok(());
     }
+    let message = response
+        .get("msg")
+        .and_then(Value::as_str)
+        .unwrap_or("unknown error");
+    Err(NotifyError {
+        // 11232 is Feishu's frequency limit.
+        transient: code == 11232,
+        message: format!("feishu error {code}: {message}"),
+    })
 }
 
 #[cfg(test)]
@@ -86,7 +88,12 @@ mod tests {
     #[test]
     fn response_errors_are_classified() {
         assert!(check_response(&serde_json::json!({"code": 0})).is_ok());
-        assert!(check_response(&serde_json::json!({})).is_ok());
+        assert!(check_response(&serde_json::json!({"code": "0"})).is_ok());
+        assert!(
+            check_response(&serde_json::json!({}))
+                .unwrap_err()
+                .transient
+        );
         assert!(
             !check_response(&serde_json::json!({"code": 19021}))
                 .unwrap_err()

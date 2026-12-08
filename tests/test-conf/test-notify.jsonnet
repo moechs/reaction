@@ -14,7 +14,7 @@
         key_patterns: ['ip'],
         merge_scope: 'stream',
         merge_window: '1m',
-        state_dir: './target/test-notify-state',
+        state_dir: '/var/lib/reaction',
 
         ignore: [
           {

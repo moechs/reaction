@@ -55,6 +55,7 @@ impl ActionTask {
             "{}.{}.{}",
             self.action.stream_name, self.action.filter_name, self.action.action_name
         );
+        let mut dropped = 0u64;
         while let Ok(Some(exec)) = self.rx.recv().await {
             if exec.match_.len() != self.action.patterns.len() {
                 eprintln!(
@@ -82,7 +83,12 @@ impl ActionTask {
                 settings: self.settings.clone(),
             };
             if tx.try_send(event).is_err() {
-                eprintln!("WARN notify: ingest queue full, dropping event from {source}");
+                dropped += 1;
+                if dropped == 1 || dropped.is_multiple_of(100) {
+                    eprintln!(
+                        "WARN notify: ingest queue full, dropped {dropped} events from {source}"
+                    );
+                }
             }
         }
     }

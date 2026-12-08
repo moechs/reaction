@@ -155,3 +155,12 @@ pub fn check_status(status: StatusCode) -> Result<(), NotifyError> {
         message: format!("HTTP status {code}"),
     })
 }
+
+/// Reads a channel status field, accepting both JSON numbers and strings.
+pub fn response_code(response: &serde_json::Value, field: &str) -> Option<i64> {
+    match response.get(field) {
+        Some(serde_json::Value::Number(number)) => number.as_i64(),
+        Some(serde_json::Value::String(text)) => text.parse().ok(),
+        _ => None,
+    }
+}

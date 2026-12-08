@@ -8,7 +8,7 @@ Notification action plugin for reaction. It merges repeated action events by pat
 - Each `notify` action is an ordinary action. Reaction core still owns matching, `retryperiod`, `duplicate`, `after` and all filter state.
 - The plugin receives `Exec { match_, time }` and maps pattern names to values using `ActionConfig.patterns`.
 - Delayed recovery notifications are expressed as additional `notify` actions with `after`; the plugin has no `unban` or resolved state.
-- Lifecycle is `manifest` → `load_config` → `start` → `close`. Configuration and receiver setup are validated before `start`; runtime delivery errors are logged to stderr and do not stop reaction.
+- Lifecycle is `manifest` → `load_config` → `start` → `close`. Configuration and receiver setup are validated before `start`; runtime delivery errors are logged to stderr and do not stop reaction. An error in `start`, such as an unwritable `state_dir`, aborts reaction startup.
 - stdin/stdout are reserved for remoc. Logs go to stderr with `DEBUG `, `INFO `, `WARN ` or `ERROR ` prefixes.
 
 ## Event merging
@@ -44,6 +44,10 @@ Within one rule, non-empty fields are ANDed and values for one pattern are ORed.
 ## Configuration
 
 ```yaml
+patterns:
+  ip:
+    type: ip
+
 plugins:
   notify:
     path: /usr/bin/reaction-plugin-notify
@@ -54,6 +58,11 @@ plugins:
       merge_window: 1m
       state_dir: /var/lib/reaction
 
+      ignore:
+        - stream: ssh
+          cidr:
+            ip: [192.0.2.0/24]
+
       receivers:
         webhook:
           type: webhook
@@ -61,6 +70,8 @@ plugins:
           method: POST
           headers:
             X-Source: reaction
+          body:
+            text: "<stream>: <ip> count=<count>"
           timeout: 5s
           retry: 3
         alertmanager:
@@ -73,7 +84,7 @@ plugins:
         dingtalk:
           type: dingtalk
           webhook_url: https://oapi.dingtalk.com/robot/send
-          secret: "..."
+          secret: "SEC..."
         feishu:
           type: feishu
           webhook_url: https://open.feishu.cn/open-apis/bot/v2/hook/...
@@ -99,8 +110,10 @@ plugins:
 
 streams:
   ssh:
+    cmd: ['tail', '-F', '/var/log/auth.log']
     filters:
       failedlogin:
+        regex: ['Failed password for .* from <ip>']
         actions:
           alert:
             type: notify
@@ -118,12 +131,23 @@ streams:
               merge_window: 0s
 ```
 
+Plugin options:
+
+| Key | Default | Description |
+| --- | --- | --- |
+| `key_patterns` | `[ip]` | Pattern names forming the merge key. |
+| `merge_scope` | `stream` | `stream` or `global`. |
+| `merge_window` | `1m` | Delay before a pending entry is delivered; `0s` sends on the next tick. |
+| `ignore` | `[]` | Whitelist rules described above. |
+| `receivers` | `{}` | Named receivers described below. |
+| `state_dir` | `/var/lib/reaction` | Absolute directory holding the state files; `REACTION_STATE_DIR` replaces the default. |
+
 Action options:
 
 | Key | Default | Description |
 | --- | --- | --- |
 | `receivers` | required | Receiver names to notify. |
-| `key_patterns` | plugin default | Pattern names forming the merge key. |
+| `key_patterns` | plugin default | Pattern names forming the merge key; must not be empty. |
 | `merge_scope` | plugin default | `stream` or `global`. |
 | `merge_window` | plugin default | Duration string; `0s` sends immediately. |
 | `title` | `reaction: <stream> <action>` | Title template used by all receivers unless overridden. |
@@ -137,13 +161,39 @@ Common receiver options:
 | `retry` | `3` | Extra attempts; `0` retries until success or shutdown. |
 | `retry_delay` | `1s` | Initial backoff. |
 | `max_retry_delay` | `5m` | Backoff cap. |
-| `max_in_flight` | `4` | Concurrent deliveries per receiver. |
+| `max_in_flight` | `4` | Concurrent deliveries per receiver; values above `1` do not preserve delivery order. |
 | `title` | action title | Overrides the action title for this receiver. |
 | `message` | built-in | Overrides the action message for this receiver. |
 
-`state_dir` defaults to `/var/lib/reaction` and may be overridden by `REACTION_STATE_DIR`. Relative `password_file` paths resolve against this directory, never against the process working directory.
+Receiver-specific options:
 
-Email receivers accept `format: text` (default) or `format: html`; the rendered body is sent as `text/plain` or `text/html`. `tls` accepts `starttls` (default), `tls` or `none` for relays without TLS. Telegram receivers accept `api_url` to replace the default `https://api.telegram.org` endpoint. `parse_mode` defaults to an empty value, which sends plain text; `MarkdownV2` and `HTML` escape the rendered title and message so that IP addresses and punctuation are not rejected. All other HTTP receivers already take their full URL through `url` or `webhook_url`; an Alertmanager URL without a path is completed with `/api/v2/alerts`.
+| Receiver | Key | Default | Description |
+| --- | --- | --- | --- |
+| `webhook` | `url` | required | Absolute `http://` or `https://` URL. |
+| `webhook` | `method` | `POST` | `GET`, `POST` or `PUT`. |
+| `webhook` | `headers` | `{}` | Additional request headers. |
+| `webhook` | `body` | notification | JSON template rendered from notification fields and pattern values. |
+| `alertmanager` | `url` | required | Base URL; a URL without a path is completed with `/api/v2/alerts`. |
+| `slack` | `webhook_url` | required | Incoming webhook URL. |
+| `dingtalk` | `webhook_url` | required | Robot webhook URL. |
+| `dingtalk` | `secret` | none | Signing secret; adds `timestamp` and `sign` query parameters. |
+| `feishu` | `webhook_url` | required | Bot webhook URL. |
+| `feishu` | `secret` | none | Signing secret; adds `timestamp` and `sign` to the body. |
+| `telegram` | `bot_token` | required | Bot token. |
+| `telegram` | `chat_id` | required | Target chat. |
+| `telegram` | `api_url` | `https://api.telegram.org` | API base URL. |
+| `telegram` | `parse_mode` | empty | Empty sends plain text; `MarkdownV2` and `HTML` escape the rendered title and message. |
+| `email` | `smtp` | required | SMTP host. |
+| `email` | `port` | `587` | SMTP port. |
+| `email` | `tls` | `starttls` | `starttls`, `tls` or `none` for relays without TLS. |
+| `email` | `auth` | `login` | Only `login` is supported. |
+| `email` | `username` | required | SMTP user. |
+| `email` | `password` / `password_file` | exactly one | Secret; a relative `password_file` resolves against `state_dir`. |
+| `email` | `from` | required | Sender mailbox. |
+| `email` | `to` | required | Recipient mailboxes. |
+| `email` | `format` | `text` | `text` or `html`; the body is sent as `text/plain` or `text/html`. |
+
+Unknown receiver fields, unknown action options and unknown plugin options are rejected while the configuration is loaded. DingTalk and Feishu must answer with `errcode` or `code`; a 200 response without that field is retried as a transient failure.
 
 Duration syntax is reaction's own format, for example `500ms`, `10s`, `1m` or `1h`.
 
@@ -151,19 +201,47 @@ Duration syntax is reaction's own format, for example `500ms`, `10s`, `1m` or `1
 
 Both `title` and `message` use reaction's `<pattern>` syntax. Built-in placeholders are `<stream>`, `<filter>`, `<action>`, `<count>`, `<first_seen>`, `<last_seen>`, `<trigger_time>`, `<sources>` and `<event_id>`. Unknown placeholders are left unchanged. Generic webhooks may also place these names inside a JSON `body` object; values are JSON-encoded, not raw-interpolated. Body templates resolve pattern values as `<ip>`, `<key.ip>` and `<values.ip>`, plus every notification field. Rendering is centralized in one context, so reading title and body templates from files can be added later without changing receiver modules.
 
+## Notification payload
+
+The default webhook body, and the source of every channel's message, is:
+
+```json
+{
+  "source": "reaction",
+  "event_id": "3a2b82556a81d7d2",
+  "scope": "stream",
+  "stream": "ssh",
+  "filter": "failedlogin",
+  "action": "alert",
+  "key": {"ip": "192.0.2.10"},
+  "values": {"ip": "192.0.2.10", "user": "root"},
+  "sources": ["ssh.failedlogin.alert"],
+  "count": 2,
+  "title": "SSH alert: 192.0.2.10",
+  "first_seen": "2026-01-01T00:00:00+00:00",
+  "last_seen": "2026-01-01T00:00:30+00:00",
+  "trigger_time": "2026-01-01T00:00:00+00:00",
+  "message": "SSH alert: 192.0.2.10 count=2"
+}
+```
+
+`key` holds the key patterns of the merge key, `values` holds every pattern of the filter, and `sources` lists the `stream.filter.action` triples that contributed to the notification.
+
 ## Delivery and state
 
-- Each receiver has an independent bounded queue and `max_in_flight` workers, so a slow SMTP server does not block webhooks.
+- Each receiver has an independent bounded queue and `max_in_flight` workers, so a slow SMTP server does not block webhooks. With `max_in_flight` above `1`, notifications of one receiver may arrive out of order; set it to `1` when order matters.
 - Transient errors are retried with capped exponential backoff. Permanent errors are not retried. Channels that report failures inside an HTTP 200 response (DingTalk `errcode`, Feishu `code`) are treated as failures.
 - `retry: 0` keeps retrying until success or plugin shutdown. The attempt counter is persisted, so a restart does not reset the retry budget.
-- Pending merge state is stored in `pending.json`; delivery state is appended to `deliveries.jsonl` in `state_dir` and fsynced. Both are replayed on restart, and the delivery log is compacted to one record per live delivery.
+- Pending merge state is stored in `pending.json`; delivery state is appended to `deliveries.jsonl` in `state_dir` and fsynced. Both are replayed on restart. The delivery log is compacted to one record per live delivery at startup and whenever tombstones accumulate.
+- An unreadable `pending.json` is moved to `pending.json.corrupt` and unreadable `deliveries.jsonl` lines are skipped, so a truncated write never blocks startup.
+- The ingest queue holds 1024 events. When it is full, events are dropped and a WARN is logged on the first drop and every 100 drops.
 - Every notification carries an `event_id` so receivers can deduplicate occasional at-least-once repeats.
 
 ## Deployment
 
 - The plugin path must be absolute. In containers set `systemd: false` because `run0` is unavailable.
+- `state_dir` must be absolute and defaults to `/var/lib/reaction`, which systemd and the Compose example already provide; mount or create it when running the plugin elsewhere. If it cannot be created or written, `start` fails and reaction aborts startup.
 - The plugin needs outbound network access for HTTP and SMTP channels.
-- `state_dir` defaults to `/var/lib/reaction`, which systemd and the Compose example already provide; mount or create it when running the plugin elsewhere.
 - Store SMTP secrets in a file protected from group and other access. Tokens and passwords are never logged.
 
 ## Testing

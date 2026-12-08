@@ -2,7 +2,7 @@ use std::{
     collections::BTreeMap,
     fs::{self, File, OpenOptions},
     io::Write,
-    path::Path,
+    path::{Path, PathBuf},
     time::{Duration, Instant},
 };
 
@@ -67,11 +67,12 @@ enum DeliveryRecord {
 }
 
 pub struct Store {
-    pending_path: std::path::PathBuf,
-    deliveries_path: std::path::PathBuf,
+    pending_path: PathBuf,
+    deliveries_path: PathBuf,
     pending: BTreeMap<MergeKey, PendingEntry>,
     deliveries: BTreeMap<String, Delivery>,
     records: usize,
+    compact_min_records: usize,
 }
 
 impl Store {
@@ -83,11 +84,17 @@ impl Store {
 
         let pending = match fs::read_to_string(&pending_path) {
             Ok(content) if content.trim().is_empty() => BTreeMap::new(),
-            Ok(content) => serde_json::from_str::<Vec<PendingEntry>>(&content)
-                .map_err(|err| format!("reading pending.json: {err}"))?
-                .into_iter()
-                .map(|entry| (entry.key.clone(), entry))
-                .collect(),
+            Ok(content) => match serde_json::from_str::<Vec<PendingEntry>>(&content) {
+                Ok(entries) => entries
+                    .into_iter()
+                    .map(|entry| (entry.key.clone(), entry))
+                    .collect(),
+                Err(err) => {
+                    eprintln!("ERROR notify: pending.json is unreadable: {err}");
+                    quarantine(&pending_path);
+                    BTreeMap::new()
+                }
+            },
             Err(err) if err.kind() == std::io::ErrorKind::NotFound => BTreeMap::new(),
             Err(err) => return Err(format!("reading pending.json: {err}")),
         };
@@ -100,9 +107,14 @@ impl Store {
                     if line.trim().is_empty() {
                         continue;
                     }
-                    let record: DeliveryRecord = serde_json::from_str(line).map_err(|err| {
-                        format!("reading deliveries.jsonl line {}: {err}", index + 1)
-                    })?;
+                    let Ok(record) = serde_json::from_str::<DeliveryRecord>(line) else {
+                        // A crash between write and fsync can leave a truncated line.
+                        eprintln!(
+                            "WARN notify: skipping unreadable deliveries.jsonl line {}",
+                            index + 1
+                        );
+                        continue;
+                    };
                     records += 1;
                     match record {
                         DeliveryRecord::Add { delivery } => {
@@ -129,11 +141,12 @@ impl Store {
             pending,
             deliveries,
             records,
+            compact_min_records: COMPACT_MIN_RECORDS,
         };
-        if store.records > store.deliveries.len() {
-            store
-                .compact()
-                .map_err(|err| format!("compacting deliveries.jsonl: {err}"))?;
+        if store.records > store.deliveries.len()
+            && let Err(err) = store.compact()
+        {
+            eprintln!("WARN notify: could not compact deliveries.jsonl: {err}");
         }
         Ok(store)
     }
@@ -160,6 +173,7 @@ impl Store {
         let _ = file.sync_all();
         fs::rename(&tmp, &self.pending_path)
             .map_err(|err| format!("renaming pending.json.tmp: {err}"))?;
+        sync_directory(&self.pending_path);
         Ok(())
     }
 
@@ -168,6 +182,7 @@ impl Store {
             delivery: delivery.clone(),
         })?;
         self.deliveries.insert(delivery.id.clone(), delivery);
+        self.maybe_compact();
         Ok(())
     }
 
@@ -180,21 +195,27 @@ impl Store {
         self.append(&DeliveryRecord::Attempt {
             id: id.into(),
             attempts,
-        })
+        })?;
+        self.maybe_compact();
+        Ok(())
     }
 
     pub fn mark_done(&mut self, id: &str) -> Result<(), String> {
         self.append(&DeliveryRecord::Done { id: id.into() })?;
         self.deliveries.remove(id);
+        self.maybe_compact();
         Ok(())
     }
 
     pub fn mark_failed(&mut self, id: &str) -> Result<(), String> {
         self.append(&DeliveryRecord::Failed { id: id.into() })?;
         self.deliveries.remove(id);
+        self.maybe_compact();
         Ok(())
     }
 
+    /// Appends one record without compacting: callers apply their in-memory
+    /// change first, so a compaction can never disagree with memory.
     fn append(&mut self, record: &DeliveryRecord) -> Result<(), String> {
         let line = serde_json::to_string(record)
             .map_err(|err| format!("serializing delivery record: {err}"))?;
@@ -207,12 +228,19 @@ impl Store {
         file.sync_all()
             .map_err(|err| format!("syncing deliveries.jsonl: {err}"))?;
         self.records += 1;
-        if self.records >= COMPACT_MIN_RECORDS
-            && self.records > self.deliveries.len().saturating_mul(2)
-        {
-            self.compact()?;
-        }
         Ok(())
+    }
+
+    /// A failed compaction never invalidates an already applied state change.
+    fn maybe_compact(&mut self) {
+        if self.records < self.compact_min_records
+            || self.records <= self.deliveries.len().saturating_mul(2)
+        {
+            return;
+        }
+        if let Err(err) = self.compact() {
+            eprintln!("WARN notify: could not compact deliveries.jsonl: {err}");
+        }
     }
 
     /// Rewrites the delivery log with one `add` record per live delivery.
@@ -235,8 +263,35 @@ impl Store {
         let _ = file.sync_all();
         fs::rename(&tmp, &self.deliveries_path)
             .map_err(|err| format!("renaming deliveries.jsonl.tmp: {err}"))?;
+        sync_directory(&self.deliveries_path);
         self.records = self.deliveries.len();
         Ok(())
+    }
+
+    #[cfg(test)]
+    fn set_compact_threshold(&mut self, records: usize) {
+        self.compact_min_records = records.max(1);
+    }
+}
+
+/// Persists the directory entry created by `rename`.
+fn sync_directory(path: &Path) {
+    if let Some(parent) = path.parent()
+        && let Ok(directory) = File::open(parent)
+    {
+        let _ = directory.sync_all();
+    }
+}
+
+/// Keeps an unreadable state file for inspection instead of blocking startup.
+fn quarantine(path: &Path) {
+    let target = path.with_extension("json.corrupt");
+    match fs::rename(path, &target) {
+        Ok(()) => eprintln!("WARN notify: moved to {}", target.display()),
+        Err(err) => eprintln!(
+            "WARN notify: could not move {} aside: {err}",
+            path.display()
+        ),
     }
 }
 
@@ -339,5 +394,70 @@ mod tests {
         let log = fs::read_to_string(dir.path().join("deliveries.jsonl")).expect("read log");
         assert_eq!(log.lines().count(), 1);
         assert!(log.contains("\"b\""));
+    }
+
+    #[test]
+    fn runtime_compaction_keeps_finished_deliveries_finished() {
+        let dir = tempdir().expect("tempdir");
+        {
+            let mut store = Store::open(dir.path()).expect("open");
+            store.set_compact_threshold(1);
+            store.add_delivery(delivery("a")).expect("add a");
+            store.add_delivery(delivery("b")).expect("add b");
+            store.mark_done("a").expect("done a");
+            store.mark_failed("b").expect("failed b");
+            store.add_delivery(delivery("c")).expect("add c");
+        }
+        let log = fs::read_to_string(dir.path().join("deliveries.jsonl")).expect("read log");
+        assert_eq!(log.lines().count(), 1, "log was not compacted at runtime");
+
+        let store = Store::open(dir.path()).expect("reopen");
+        let ids: Vec<String> = store.deliveries().map(|item| item.id.clone()).collect();
+        assert_eq!(ids, vec!["c".to_string()]);
+    }
+
+    #[test]
+    fn runtime_compaction_keeps_attempts_and_live_deliveries() {
+        let dir = tempdir().expect("tempdir");
+        {
+            let mut store = Store::open(dir.path()).expect("open");
+            store.set_compact_threshold(1);
+            store.add_delivery(delivery("a")).expect("add a");
+            store.increment_attempts("a").expect("attempt 1");
+            store.increment_attempts("a").expect("attempt 2");
+            store.mark_done("unknown").expect("unknown id is ignored");
+        }
+        let store = Store::open(dir.path()).expect("reopen");
+        let delivery = store.deliveries().next().expect("delivery");
+        assert_eq!(delivery.id, "a");
+        assert_eq!(delivery.attempts, 2);
+    }
+
+    #[test]
+    fn truncated_delivery_line_does_not_block_startup() {
+        let dir = tempdir().expect("tempdir");
+        {
+            let mut store = Store::open(dir.path()).expect("open");
+            store.add_delivery(delivery("a")).expect("add a");
+        }
+        let path = dir.path().join("deliveries.jsonl");
+        let mut content = fs::read_to_string(&path).expect("read log");
+        content.push_str("{\"op\":\"add\",\"delivery\":{\"id\":\"b\"");
+        fs::write(&path, content).expect("write truncated log");
+
+        let store = Store::open(dir.path()).expect("open with truncated line");
+        let ids: Vec<String> = store.deliveries().map(|item| item.id.clone()).collect();
+        assert_eq!(ids, vec!["a".to_string()]);
+    }
+
+    #[test]
+    fn unreadable_pending_file_is_quarantined() {
+        let dir = tempdir().expect("tempdir");
+        fs::write(dir.path().join("pending.json"), "{not json").expect("write pending");
+
+        let store = Store::open(dir.path()).expect("open with corrupt pending");
+        assert!(store.pending().is_empty());
+        assert!(dir.path().join("pending.json.corrupt").exists());
+        assert!(!dir.path().join("pending.json").exists());
     }
 }

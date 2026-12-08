@@ -22,7 +22,7 @@ use crate::{
     dispatch::{DispatchHub, Dispatcher},
     event::MergeScope,
     manager::{IngestEvent, Manager, ingest_channel},
-    store::Store,
+    store::{Delivery, Store},
 };
 
 #[derive(Debug, Clone)]
@@ -38,12 +38,53 @@ struct MockHttp {
     stop: Option<oneshot::Sender<()>>,
 }
 
+#[derive(Clone)]
+struct MockResponse {
+    status: u16,
+    body: String,
+}
+
+impl MockResponse {
+    fn status(status: u16) -> Self {
+        Self {
+            status,
+            body: String::new(),
+        }
+    }
+
+    fn json(status: u16, body: serde_json::Value) -> Self {
+        Self {
+            status,
+            body: body.to_string(),
+        }
+    }
+}
+
 impl MockHttp {
     async fn start(responses: Vec<u16>) -> Self {
         Self::start_with(responses, Duration::ZERO).await
     }
 
     async fn start_with(responses: Vec<u16>, delay: Duration) -> Self {
+        Self::spawn(
+            responses.into_iter().map(MockResponse::status).collect(),
+            delay,
+        )
+        .await
+    }
+
+    async fn start_json(responses: Vec<(u16, serde_json::Value)>, delay: Duration) -> Self {
+        Self::spawn(
+            responses
+                .into_iter()
+                .map(|(status, body)| MockResponse::json(status, body))
+                .collect(),
+            delay,
+        )
+        .await
+    }
+
+    async fn spawn(responses: Vec<MockResponse>, delay: Duration) -> Self {
         let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
         let addr = listener.local_addr().expect("addr");
         let requests = Arc::new(Mutex::new(Vec::new()));
@@ -74,11 +115,18 @@ impl MockHttp {
                             if !delay.is_zero() {
                                 sleep(delay).await;
                             }
-                            let status = queue.lock().await.pop_front().unwrap_or(200);
-                            let response = format!(
-                                "HTTP/1.1 {status} Mock\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                            let response = queue
+                                .lock()
+                                .await
+                                .pop_front()
+                                .unwrap_or_else(|| MockResponse::status(200));
+                            let head = format!(
+                                "HTTP/1.1 {} Mock\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                                response.status,
+                                response.body.len()
                             );
-                            let _ = socket.write_all(response.as_bytes()).await;
+                            let _ = socket.write_all(head.as_bytes()).await;
+                            let _ = socket.write_all(response.body.as_bytes()).await;
                             current.fetch_sub(1, Ordering::SeqCst);
                         });
                     }
@@ -514,9 +562,60 @@ async fn retry_limit_stops_after_configured_attempts() {
 async fn max_in_flight_runs_deliveries_concurrently() {
     let mock = MockHttp::start_with(vec![200, 200, 200, 200], Duration::from_millis(250)).await;
     let dir = tempfile::tempdir().expect("tempdir");
-    let mut config = webhook_config(&mock.url());
-    config["receivers"]["web"]["max_in_flight"] = serde_json::json!(4);
-    let runtime = spawn_runtime(parse_config(config), dir.path());
+    let config = Arc::new(parse_config(serde_json::json!({
+        "receivers": {
+            "web": {
+                "type": "webhook",
+                "url": mock.url(),
+                "timeout": "2s",
+                "retry": 1,
+                "retry_delay": "10ms",
+                "max_retry_delay": "100ms",
+                "max_in_flight": 4,
+            }
+        }
+    })));
+    let store = Arc::new(Mutex::new(Store::open(dir.path()).expect("open store")));
+    let (hub, queues) = DispatchHub::new(&config.receivers);
+    let shutdown = ShutdownController::new();
+    Dispatcher::spawn_all(
+        config.clone(),
+        store.clone(),
+        hub.clone(),
+        queues,
+        shutdown.clone(),
+    );
+
+    for index in 0..4 {
+        let delivery = Delivery {
+            id: format!("delivery-{index}"),
+            receiver: "web".into(),
+            notification: serde_json::json!({"count": index}),
+            title: "reaction: ssh alert".into(),
+            message: "hello".into(),
+            attempts: 0,
+        };
+        store
+            .lock()
+            .await
+            .add_delivery(delivery.clone())
+            .expect("persist");
+        hub.enqueue(delivery);
+    }
+
+    let requests = wait_for_requests(&mock, 4).await;
+    assert_eq!(requests.len(), 4);
+    assert!(mock.max_concurrent() >= 3, "deliveries did not overlap");
+
+    shutdown.ask_shutdown();
+    sleep(Duration::from_millis(100)).await;
+}
+
+#[tokio::test]
+async fn distinct_events_produce_one_delivery_each() {
+    let mock = MockHttp::start(vec![200, 200, 200, 200]).await;
+    let dir = tempfile::tempdir().expect("tempdir");
+    let runtime = spawn_runtime(parse_config(webhook_config(&mock.url())), dir.path());
     let settings = settings(Duration::ZERO);
 
     for ip in ["192.0.2.61", "192.0.2.62", "192.0.2.63", "192.0.2.64"] {
@@ -529,7 +628,6 @@ async fn max_in_flight_runs_deliveries_concurrently() {
 
     let requests = wait_for_requests(&mock, 4).await;
     assert_eq!(requests.len(), 4);
-    assert!(mock.max_concurrent() >= 2, "deliveries ran sequentially");
 
     runtime.stop().await;
 }
@@ -629,6 +727,59 @@ async fn email_is_delivered_over_plaintext_smtp() {
     assert_eq!(messages.len(), 1);
     assert!(messages[0].contains("Subject: reaction: ssh alert"));
     assert!(messages[0].contains("ssh: 192.0.2.90 count=1"));
+
+    runtime.stop().await;
+}
+
+#[tokio::test]
+async fn channel_error_inside_a_200_response_is_not_treated_as_success() {
+    let mock = MockHttp::start_json(
+        vec![(
+            200,
+            serde_json::json!({"errcode": 310000, "errmsg": "sign not match"}),
+        )],
+        Duration::ZERO,
+    )
+    .await;
+    let dir = tempfile::tempdir().expect("tempdir");
+    let config = parse_config(serde_json::json!({
+        "merge_window": "0s",
+        "receivers": {
+            "ding": {
+                "type": "dingtalk",
+                "webhook_url": mock.url(),
+                "timeout": "1s",
+                "retry": 3,
+                "retry_delay": "10ms",
+                "max_retry_delay": "100ms",
+            }
+        }
+    }));
+    let runtime = spawn_runtime(config, dir.path());
+    let mut settings = settings(Duration::ZERO);
+    settings.receivers = vec!["ding".into()];
+
+    runtime
+        .tx
+        .send(event("192.0.2.95", "ssh.f.a", settings))
+        .await
+        .expect("send");
+
+    let requests = wait_for_requests(&mock, 1).await;
+    assert_eq!(requests.len(), 1);
+    for _ in 0..100 {
+        if runtime.store.lock().await.deliveries().count() == 0 {
+            break;
+        }
+        sleep(Duration::from_millis(20)).await;
+    }
+    assert_eq!(runtime.store.lock().await.deliveries().count(), 0);
+    sleep(Duration::from_millis(400)).await;
+    assert_eq!(
+        mock.requests().await.len(),
+        1,
+        "permanent error was retried"
+    );
 
     runtime.stop().await;
 }

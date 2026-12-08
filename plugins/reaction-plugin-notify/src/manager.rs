@@ -117,7 +117,7 @@ impl Manager {
 
         if let Some(entry) = store.pending_mut().get_mut(&key) {
             entry.count = entry.count.saturating_add(1);
-            entry.last_seen = event.received_at;
+            entry.last_seen = entry.last_seen.max(event.received_at);
             entry.merge_window = entry.merge_window.min(event.settings.merge_window);
             entry.sources.push(event.source);
             entry.sources.sort();

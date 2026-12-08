@@ -17,6 +17,7 @@ const DEFAULT_TIMEOUT: Duration = Duration::from_secs(5);
 const DEFAULT_RETRY_DELAY: Duration = Duration::from_secs(1);
 const DEFAULT_MAX_RETRY_DELAY: Duration = Duration::from_secs(300);
 const DEFAULT_MAX_IN_FLIGHT: usize = 4;
+const DEFAULT_STATE_DIR: &str = "/var/lib/reaction";
 
 #[derive(Clone)]
 pub struct Config {
@@ -25,7 +26,7 @@ pub struct Config {
     pub merge_window: Duration,
     pub ignore: Vec<IgnoreRule>,
     pub receivers: BTreeMap<String, Receiver>,
-    pub state_dir: Option<PathBuf>,
+    pub state_dir: PathBuf,
 }
 
 #[derive(Debug, Clone)]
@@ -303,14 +304,9 @@ impl Config {
             receivers.insert(name.clone(), receiver);
         }
 
-        let state_dir = match raw.state_dir {
-            Some(dir) if dir.trim().is_empty() => return Err("state_dir must not be empty".into()),
-            Some(dir) => Some(PathBuf::from(dir)),
-            None => None,
-        };
-        let base = state_directory_for(state_dir.as_deref());
+        let state_dir = resolve_state_directory(raw.state_dir.as_deref())?;
         for receiver in receivers.values_mut() {
-            resolve_password_file(receiver, &base);
+            resolve_password_file(receiver, &state_dir);
         }
 
         Ok(Self {
@@ -324,10 +320,8 @@ impl Config {
     }
 
     /// Returns the directory holding `pending.json` and `deliveries.jsonl`.
-    ///
-    /// Precedence: `state_dir` option, `REACTION_STATE_DIR`, `/var/lib/reaction`.
     pub fn state_directory(&self) -> PathBuf {
-        state_directory_for(self.state_dir.as_deref())
+        self.state_dir.clone()
     }
 
     pub fn action_settings(&self, action: &ActionConfig) -> Result<ActionSettings, String> {
@@ -449,13 +443,28 @@ fn parse_ignore_rule(raw: &RawIgnoreRule, index: usize) -> Result<IgnoreRule, St
 
 fn parse_net(value: &str) -> Result<IpNet, String> {
     if let Ok(net) = value.parse::<IpNet>() {
-        return Ok(net);
+        return Ok(normalize_net(net));
     }
     match value.parse::<IpAddr>() {
         Ok(IpAddr::V4(ip)) => IpNet::new(ip.into(), 32).map_err(|err| err.to_string()),
         Ok(IpAddr::V6(ip)) => IpNet::new(ip.into(), 128).map_err(|err| err.to_string()),
         Err(err) => Err(err.to_string()),
     }
+}
+
+/// Reaction normalizes IPv4-mapped IPv6 addresses to IPv4, so rules must too.
+fn normalize_net(net: IpNet) -> IpNet {
+    if let IpNet::V6(v6) = &net
+        && let Some(v4) = v6.addr().to_ipv4_mapped()
+    {
+        let prefix = v6.prefix_len().saturating_sub(96);
+        if prefix <= 32
+            && let Ok(normalized) = IpNet::new(IpAddr::V4(v4), prefix)
+        {
+            return normalized;
+        }
+    }
+    net
 }
 
 /// Pattern values are normalized by reaction as `address` or `address/mask`.
@@ -469,14 +478,22 @@ fn net_contains(allowed: &IpNet, candidate: &IpNet) -> bool {
         && allowed.contains(&candidate.network())
 }
 
-fn state_directory_for(configured: Option<&Path>) -> PathBuf {
-    if let Some(dir) = configured {
-        return dir.to_path_buf();
+fn resolve_state_directory(configured: Option<&str>) -> Result<PathBuf, String> {
+    let directory = match configured {
+        Some(dir) if dir.trim().is_empty() => return Err("state_dir must not be empty".into()),
+        Some(dir) => PathBuf::from(dir),
+        None => match std::env::var_os("REACTION_STATE_DIR") {
+            Some(dir) => PathBuf::from(dir),
+            None => PathBuf::from(DEFAULT_STATE_DIR),
+        },
+    };
+    if !directory.is_absolute() {
+        return Err(format!(
+            "state_dir must be an absolute path, got {}",
+            directory.display()
+        ));
     }
-    if let Some(dir) = std::env::var_os("REACTION_STATE_DIR") {
-        return PathBuf::from(dir);
-    }
-    PathBuf::from("/var/lib/reaction")
+    Ok(directory)
 }
 
 /// Relative password files resolve against the state directory, never the process CWD.
@@ -783,6 +800,26 @@ mod tests {
     fn state_directory_uses_the_configured_path() {
         let config = Config::parse(options(r#"{"state_dir":"/run/notify-state"}"#)).expect("parse");
         assert_eq!(config.state_directory(), PathBuf::from("/run/notify-state"));
+    }
+
+    #[test]
+    fn relative_state_dir_is_rejected() {
+        let result = Config::parse(options(r#"{"state_dir":"relative/state"}"#));
+        let Err(error) = result else {
+            panic!("a relative state_dir must be rejected");
+        };
+        assert!(error.contains("state_dir must be an absolute path"));
+    }
+
+    #[test]
+    fn ignore_cidr_matches_ipv4_mapped_rules() {
+        let config = Config::parse(options(
+            r#"{"ignore":[{"cidr":{"ip":["::ffff:192.0.2.0/120"]}}]}"#,
+        ))
+        .expect("parse");
+        assert!(
+            config.ignore[0].matches("ssh", &BTreeMap::from([("ip".into(), "192.0.2.10".into())]))
+        );
     }
 
     #[test]
