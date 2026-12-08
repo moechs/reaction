@@ -1,8 +1,10 @@
 ## Changelog
 
-## Unreleased
+## v3.5.2
 
 - `reaction-plugin-notify`: add a configurable `user_agent` option (`reaction/<version>` by default), allow `receivers: all` and default an omitted `receivers` to all configured receivers, and require a minimum `retry_delay` of 5 seconds.
+- Poll the filter action-output assertions instead of using fixed sleeps, so slow external actions under CI load no longer cause flaky test failures.
+- Keep the multi-architecture image publish running on non-tag pushes, and serialize branch and tag pushes of the same commit so the second run reuses the first's build cache.
 
 ## v3.5.1
 
