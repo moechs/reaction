@@ -14,10 +14,11 @@ use crate::event::MergeScope;
 
 const DEFAULT_MERGE_WINDOW: Duration = Duration::from_secs(60);
 const DEFAULT_TIMEOUT: Duration = Duration::from_secs(5);
-const DEFAULT_RETRY_DELAY: Duration = Duration::from_secs(1);
+const DEFAULT_RETRY_DELAY: Duration = Duration::from_secs(5);
 const DEFAULT_MAX_RETRY_DELAY: Duration = Duration::from_secs(300);
 const DEFAULT_MAX_IN_FLIGHT: usize = 4;
 const DEFAULT_STATE_DIR: &str = "/var/lib/reaction";
+const ALL_RECEIVERS: &str = "all";
 
 #[derive(Clone)]
 pub struct Config {
@@ -27,6 +28,7 @@ pub struct Config {
     pub ignore: Vec<IgnoreRule>,
     pub receivers: BTreeMap<String, Receiver>,
     pub state_dir: PathBuf,
+    pub user_agent: String,
 }
 
 #[derive(Debug, Clone)]
@@ -231,6 +233,10 @@ fn default_telegram_api_url() -> String {
     "https://api.telegram.org".into()
 }
 
+fn default_user_agent() -> String {
+    format!("reaction/{}", env!("CARGO_PKG_VERSION"))
+}
+
 #[derive(Debug, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 struct RawConfig {
@@ -241,6 +247,7 @@ struct RawConfig {
     ignore: Vec<RawIgnoreRule>,
     receivers: BTreeMap<String, serde_json::Value>,
     state_dir: Option<String>,
+    user_agent: Option<String>,
 }
 
 impl Default for RawConfig {
@@ -252,6 +259,7 @@ impl Default for RawConfig {
             ignore: Vec::new(),
             receivers: BTreeMap::new(),
             state_dir: None,
+            user_agent: None,
         }
     }
 }
@@ -265,10 +273,17 @@ struct RawIgnoreRule {
     regex: BTreeMap<String, Vec<String>>,
 }
 
+#[derive(Debug, Deserialize)]
+#[serde(untagged)]
+enum RawReceivers {
+    One(String),
+    Many(Vec<String>),
+}
+
 #[derive(Debug, Default, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 struct RawActionOptions {
-    receivers: Vec<String>,
+    receivers: Option<RawReceivers>,
     key_patterns: Option<Vec<String>>,
     merge_scope: Option<MergeScope>,
     #[serde(deserialize_with = "reaction_plugin::time::deser_opt_duration")]
@@ -309,6 +324,11 @@ impl Config {
             resolve_password_file(receiver, &state_dir);
         }
 
+        let user_agent = raw.user_agent.unwrap_or_else(default_user_agent);
+        if user_agent.parse::<reqwest::header::HeaderValue>().is_err() {
+            return Err("user_agent must be a valid HTTP header value".into());
+        }
+
         Ok(Self {
             key_patterns: raw.key_patterns,
             merge_scope: raw.merge_scope,
@@ -316,6 +336,7 @@ impl Config {
             ignore,
             receivers,
             state_dir,
+            user_agent,
         })
     }
 
@@ -324,24 +345,63 @@ impl Config {
         self.state_dir.clone()
     }
 
+    fn all_receiver_names(&self) -> Vec<String> {
+        self.receivers.keys().cloned().collect()
+    }
+
+    fn require_receiver(&self, action: &ActionConfig, name: &str) -> Result<(), String> {
+        if self.receivers.contains_key(name) {
+            Ok(())
+        } else {
+            Err(format!(
+                "action {}: receiver {name} is not configured",
+                action.action_name
+            ))
+        }
+    }
+
+    /// Resolves an action's `receivers` option to configured receiver names.
+    ///
+    /// A missing option, the literal `all`, or an empty list selects every
+    /// configured receiver; otherwise each name must be configured.
+    fn resolve_receivers(
+        &self,
+        action: &ActionConfig,
+        spec: Option<RawReceivers>,
+    ) -> Result<Vec<String>, String> {
+        let names = match spec {
+            None => self.all_receiver_names(),
+            Some(RawReceivers::One(name)) if name == ALL_RECEIVERS => self.all_receiver_names(),
+            Some(RawReceivers::One(name)) => {
+                self.require_receiver(action, &name)?;
+                vec![name]
+            }
+            Some(RawReceivers::Many(names))
+                if names.is_empty() || names.iter().any(|name| name == ALL_RECEIVERS) =>
+            {
+                self.all_receiver_names()
+            }
+            Some(RawReceivers::Many(names)) => {
+                for name in &names {
+                    self.require_receiver(action, name)?;
+                }
+                names
+            }
+        };
+        if names.is_empty() {
+            return Err(format!(
+                "action {}: no receivers are configured",
+                action.action_name
+            ));
+        }
+        Ok(names)
+    }
+
     pub fn action_settings(&self, action: &ActionConfig) -> Result<ActionSettings, String> {
         let raw: RawActionOptions = serde_json::from_value(action.config.clone().into())
             .map_err(|err| format!("invalid options for action {}: {err}", action.action_name))?;
 
-        if raw.receivers.is_empty() {
-            return Err(format!(
-                "action {} must specify at least one receiver",
-                action.action_name
-            ));
-        }
-        for name in &raw.receivers {
-            if !self.receivers.contains_key(name) {
-                return Err(format!(
-                    "action {}: receiver {name} is not configured",
-                    action.action_name
-                ));
-            }
-        }
+        let receivers = self.resolve_receivers(action, raw.receivers)?;
 
         let key_patterns = match raw.key_patterns {
             Some(patterns) => patterns,
@@ -385,7 +445,7 @@ impl Config {
         }
 
         Ok(ActionSettings {
-            receivers: raw.receivers,
+            receivers,
             key_patterns,
             merge_scope: raw.merge_scope.unwrap_or(self.merge_scope),
             merge_window: raw.merge_window.unwrap_or(self.merge_window),
@@ -751,6 +811,71 @@ mod tests {
         let settings = config.action_settings(&action).expect("settings");
         assert_eq!(settings.key_patterns, vec!["ip"]);
         assert_eq!(settings.receivers, vec!["web"]);
+    }
+
+    fn two_webhook_config() -> Config {
+        Config::parse(options(
+            r#"{"receivers":{"a":{"type":"webhook","url":"https://example.com/a"},"b":{"type":"webhook","url":"https://example.com/b"}}}"#,
+        ))
+        .expect("parse")
+    }
+
+    fn action_with_options(action_options: serde_json::Value) -> ActionConfig {
+        ActionConfig {
+            stream_name: "ssh".into(),
+            filter_name: "f".into(),
+            action_name: "a".into(),
+            action_type: "notify".into(),
+            config: action_options.into(),
+            patterns: vec!["ip".into()],
+        }
+    }
+
+    #[test]
+    fn action_receivers_default_to_all() {
+        let config = two_webhook_config();
+        let settings = config
+            .action_settings(&action_with_options(serde_json::json!({})))
+            .expect("settings");
+        assert_eq!(settings.receivers, vec!["a", "b"]);
+    }
+
+    #[test]
+    fn action_receivers_accept_all_literal() {
+        let config = two_webhook_config();
+        for options in [
+            serde_json::json!({"receivers": "all"}),
+            serde_json::json!({"receivers": ["all"]}),
+        ] {
+            let settings = config
+                .action_settings(&action_with_options(options))
+                .expect("settings");
+            assert_eq!(settings.receivers, vec!["a", "b"]);
+        }
+    }
+
+    #[test]
+    fn action_receivers_reject_unknown_name() {
+        let config = two_webhook_config();
+        let result = config.action_settings(&action_with_options(
+            serde_json::json!({"receivers": ["missing"]}),
+        ));
+        assert!(result.is_err());
+    }
+
+    #[test]
+    fn user_agent_defaults_and_overrides() {
+        let config = Config::parse(options(r#"{}"#)).expect("parse");
+        assert_eq!(
+            config.user_agent,
+            format!("reaction/{}", env!("CARGO_PKG_VERSION"))
+        );
+
+        let config = Config::parse(options(r#"{"user_agent":"custom/1.0"}"#)).expect("parse");
+        assert_eq!(config.user_agent, "custom/1.0");
+
+        let result = Config::parse(options(r#"{"user_agent":"bad\nvalue"}"#));
+        assert!(result.is_err());
     }
 
     #[test]

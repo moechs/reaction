@@ -1,5 +1,9 @@
 ## Changelog
 
+## Unreleased
+
+- `reaction-plugin-notify`: add a configurable `user_agent` option (`reaction/<version>` by default), allow `receivers: all` and default an omitted `receivers` to all configured receivers, and require a minimum `retry_delay` of 5 seconds.
+
 ## v3.5.1
 
 - Gate the multi-architecture image publish behind the CI gates and skip the secret-requiring push steps on forks, so an image is only published after lint, tests and the release build pass.

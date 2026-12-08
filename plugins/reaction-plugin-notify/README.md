@@ -141,12 +141,13 @@ Plugin options:
 | `ignore` | `[]` | Whitelist rules described above. |
 | `receivers` | `{}` | Named receivers described below. |
 | `state_dir` | `/var/lib/reaction` | Absolute directory holding the state files; `REACTION_STATE_DIR` replaces the default. |
+| `user_agent` | `reaction/<version>` | `User-Agent` header sent with every HTTP request. |
 
 Action options:
 
 | Key | Default | Description |
 | --- | --- | --- |
-| `receivers` | required | Receiver names to notify. |
+| `receivers` | `all` | Receiver names to notify; a single name, a list, or `all` to notify every configured receiver. |
 | `key_patterns` | plugin default | Pattern names forming the merge key; must not be empty. |
 | `merge_scope` | plugin default | `stream` or `global`. |
 | `merge_window` | plugin default | Duration string; `0s` sends immediately. |
@@ -159,7 +160,7 @@ Common receiver options:
 | --- | --- | --- |
 | `timeout` | `5s` | Per-attempt timeout. |
 | `retry` | `3` | Extra attempts; `0` retries until success or shutdown. |
-| `retry_delay` | `1s` | Initial backoff. |
+| `retry_delay` | `5s` | Initial backoff; values below 5 seconds are raised to 5 seconds. |
 | `max_retry_delay` | `5m` | Backoff cap. |
 | `max_in_flight` | `4` | Concurrent deliveries per receiver; values above `1` do not preserve delivery order. |
 | `title` | action title | Overrides the action title for this receiver. |
@@ -230,7 +231,8 @@ The default webhook body, and the source of every channel's message, is:
 ## Delivery and state
 
 - Each receiver has an independent bounded queue and `max_in_flight` workers, so a slow SMTP server does not block webhooks. With `max_in_flight` above `1`, notifications of one receiver may arrive out of order; set it to `1` when order matters.
-- Transient errors are retried with capped exponential backoff. Permanent errors are not retried. Channels that report failures inside an HTTP 200 response (DingTalk `errcode`, Feishu `code`) are treated as failures.
+- HTTP requests set `User-Agent` to the configured `user_agent` (default `reaction/<version>`).
+- Transient errors (network failures, timeouts, HTTP `408`, `429` and `5xx`) are retried with capped exponential backoff; other errors are not retried. Channels that report failures inside an HTTP 200 response (DingTalk `errcode`, Feishu `code`) are treated as failures.
 - `retry: 0` keeps retrying until success or plugin shutdown. The attempt counter is persisted, so a restart does not reset the retry budget.
 - Pending merge state is stored in `pending.json`; delivery state is appended to `deliveries.jsonl` in `state_dir` and fsynced. Both are replayed on restart. The delivery log is compacted to one record per live delivery at startup and whenever tombstones accumulate.
 - An unreadable `pending.json` is moved to `pending.json.corrupt` and unreadable `deliveries.jsonl` lines are skipped, so a truncated write never blocks startup.

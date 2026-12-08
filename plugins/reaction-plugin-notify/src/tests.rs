@@ -28,6 +28,7 @@ use crate::{
 #[derive(Debug, Clone)]
 struct MockRequest {
     path: String,
+    user_agent: Option<String>,
     body: serde_json::Value,
 }
 
@@ -198,6 +199,11 @@ async fn read_request(socket: &mut TcpStream) -> Option<MockRequest> {
                 .flatten()
         })
         .unwrap_or(0);
+    let user_agent = headers.lines().find_map(|line| {
+        let (name, value) = line.split_once(':')?;
+        name.eq_ignore_ascii_case("user-agent")
+            .then(|| value.trim().to_string())
+    });
     while data.len() < header_end + length {
         let count = socket.read(&mut buffer).await.ok()?;
         if count == 0 {
@@ -207,7 +213,11 @@ async fn read_request(socket: &mut TcpStream) -> Option<MockRequest> {
     }
     let body = &data[header_end..data.len().min(header_end + length)];
     let json = serde_json::from_slice(body).unwrap_or(serde_json::Value::Null);
-    Some(MockRequest { path, body: json })
+    Some(MockRequest {
+        path,
+        user_agent,
+        body: json,
+    })
 }
 
 struct MockSmtp {
@@ -554,6 +564,45 @@ async fn retry_limit_stops_after_configured_attempts() {
     sleep(Duration::from_millis(600)).await;
     assert_eq!(mock.requests().await.len(), 2);
     assert_eq!(runtime.store.lock().await.deliveries().count(), 0);
+
+    runtime.stop().await;
+}
+
+#[tokio::test]
+async fn forbidden_status_is_not_retried() {
+    let mock = MockHttp::start(vec![403, 200]).await;
+    let dir = tempfile::tempdir().expect("tempdir");
+    let runtime = spawn_runtime(parse_config(webhook_config(&mock.url())), dir.path());
+
+    runtime
+        .tx
+        .send(event("192.0.2.60", "ssh.f.a", settings(Duration::ZERO)))
+        .await
+        .expect("send");
+
+    let requests = wait_for_requests(&mock, 1).await;
+    assert_eq!(requests.len(), 1);
+    sleep(Duration::from_millis(300)).await;
+    assert_eq!(mock.requests().await.len(), 1);
+
+    runtime.stop().await;
+}
+
+#[tokio::test]
+async fn requests_set_reaction_user_agent() {
+    let mock = MockHttp::start(vec![200]).await;
+    let dir = tempfile::tempdir().expect("tempdir");
+    let runtime = spawn_runtime(parse_config(webhook_config(&mock.url())), dir.path());
+
+    runtime
+        .tx
+        .send(event("192.0.2.61", "ssh.f.a", settings(Duration::ZERO)))
+        .await
+        .expect("send");
+
+    let requests = wait_for_requests(&mock, 1).await;
+    let expected = format!("reaction/{}", env!("CARGO_PKG_VERSION"));
+    assert_eq!(requests[0].user_agent.as_deref(), Some(expected.as_str()));
 
     runtime.stop().await;
 }

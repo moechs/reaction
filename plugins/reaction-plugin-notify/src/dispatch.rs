@@ -14,6 +14,12 @@ use crate::{
     store::{Delivery, Store},
 };
 
+/// First retry waits at least this long after a failed attempt.
+#[cfg(not(test))]
+const MIN_RETRY_DELAY: Duration = Duration::from_secs(5);
+#[cfg(test)]
+const MIN_RETRY_DELAY: Duration = Duration::from_millis(10);
+
 #[derive(Clone)]
 pub struct DispatchHub {
     senders: Arc<BTreeMap<String, mpsc::Sender<Delivery>>>,
@@ -95,6 +101,7 @@ impl Dispatcher {
         shutdown: ShutdownController,
     ) {
         let client = Client::builder()
+            .user_agent(config.user_agent.as_str())
             .build()
             .expect("building HTTP client must not fail");
         for (name, receiver) in config.receivers.iter() {
@@ -185,7 +192,12 @@ async fn process(
                     break;
                 }
 
-                let delay = backoff(common.retry_delay, common.max_retry_delay, attempts, &id);
+                let delay = backoff(
+                    common.retry_delay.max(MIN_RETRY_DELAY),
+                    common.max_retry_delay.max(MIN_RETRY_DELAY),
+                    attempts,
+                    &id,
+                );
                 let mut interrupted = false;
                 tokio::select! {
                     _ = shutdown.wait() => interrupted = true,
