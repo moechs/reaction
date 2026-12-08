@@ -13,7 +13,7 @@ Here is a high-level overview of the codebase.
 - `Makefile`: Makefile. Resumes useful commands.
 - `packaging/`: Files useful for .deb and .tar generation.
 - `release.py`: Build process for a release. Handles cross-compilation, .tar and .deb generation.
-- `.github/workflows/ci.yml`: formatting, clippy, test, build and failure-policy gates.
+- `.github/workflows/ci.yml`: lint, test and build gates; on `main` and version tags it then builds and pushes the multi-architecture image.
 - `docs/RUNTIME_CONTRACT.md`: stable runtime ownership, persistence and failure-policy contracts.
 
 ## Main source code
