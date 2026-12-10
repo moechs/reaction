@@ -72,11 +72,12 @@ This section is the authoritative contributor/AI workflow for this fork. It appl
 - Plugin-specific behavior and options live in `plugins/reaction-plugin-*/README.md`; consult them only when working on that plugin.
 - Contract changes must update this file in the same change.
 
-### YAML formatting
+### Formatting
 
+- Rust code is formatted with `cargo fmt --all` using the pinned toolchain.
 - YAML files are formatted with `yamlfmt` and the repository `.yamlfmt` configuration.
-- Run `yamlfmt -lint .` to verify formatting and `yamlfmt .` to apply it.
-- YAML formatting must not change configuration semantics.
+- Run `cargo fmt --all -- --check` and `yamlfmt -lint .` to verify formatting; run `cargo fmt --all` and `yamlfmt .` to apply it.
+- Formatting must not change runtime behavior or configuration semantics.
 
 ### Test requirements
 
@@ -144,6 +145,8 @@ Link the related issue and keep the pull request focused on one logical change.
 cargo build --locked --release --workspace
 cargo test --locked --workspace
 cargo run -- test-config -c <path>
+cargo fmt --all -- --check
+cargo fmt --all
 yamlfmt -lint .
 yamlfmt .
 docker build --check -f Dockerfile.release .
