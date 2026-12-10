@@ -1,5 +1,4 @@
 version: 2
-
 updates:
   - package-ecosystem: "cargo"
     directory: "/"
@@ -18,7 +17,6 @@ updates:
       major:
         patterns: ["*"]
         update-types: ["major"]
-
   - package-ecosystem: "rust-toolchain"
     directory: "/"
     schedule:
@@ -26,7 +24,6 @@ updates:
     commit-message:
       prefix: "build"
       include: "scope"
-
   - package-ecosystem: "github-actions"
     directory: "/"
     schedule:
@@ -37,7 +34,6 @@ updates:
     groups:
       actions:
         patterns: ["*"]
-
   - package-ecosystem: "docker"
     directory: "/"
     schedule:

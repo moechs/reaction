@@ -1,18 +1,14 @@
----
 # High-load benchmark for reaction-plugin-file.
 #
 # Three log files with 100000 lines each are created before startup.
 # The file plugin reads them from the beginning; regexes stay simple so the
 # benchmark exercises reaction internals rather than the regex crate.
 concurrency: 32
-
 state_directory: '.'
 runtime_directory: '.'
-
 patterns:
   line:
     regex: '[0-9]+'
-
 plugins:
   file:
     path: '/proc/self/cwd/target/release/reaction-plugin-file'
@@ -20,11 +16,9 @@ plugins:
     systemd: false
     options:
       poll_interval: '50ms'
-
 start:
-  - [ 'mkdir', '-p', 'bench-logs' ]
-  - [ '/bin/sh', '-c', 'for f in 1 2 3; do seq 1 100000 | sed "s/^/found-$f-/" > "bench-logs/app-$f.log" & done; wait' ]
-
+  - ['mkdir', '-p', 'bench-logs']
+  - ['/bin/sh', '-c', 'for f in 1 2 3; do seq 1 100000 | sed "s/^/found-$f-/" > "bench-logs/app-$f.log" & done; wait']
 streams:
   fileinput:
     type: file
@@ -40,4 +34,4 @@ streams:
         retryperiod: 1h
         actions:
           done:
-            cmd: [ 'true' ]
+            cmd: ['true']

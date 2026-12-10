@@ -72,6 +72,12 @@ This section is the authoritative contributor/AI workflow for this fork. It appl
 - Plugin-specific behavior and options live in `plugins/reaction-plugin-*/README.md`; consult them only when working on that plugin.
 - Contract changes must update this file in the same change.
 
+### YAML formatting
+
+- YAML files are formatted with `yamlfmt` and the repository `.yamlfmt` configuration.
+- Run `yamlfmt -lint .` to verify formatting and `yamlfmt .` to apply it.
+- YAML formatting must not change configuration semantics.
+
 ### Test requirements
 
 - Every behavior change needs a test in the nearest relevant module.
@@ -138,6 +144,8 @@ Link the related issue and keep the pull request focused on one logical change.
 cargo build --locked --release --workspace
 cargo test --locked --workspace
 cargo run -- test-config -c <path>
+yamlfmt -lint .
+yamlfmt .
 docker build --check -f Dockerfile.release .
 docker build -f Dockerfile.release -t reaction .
 ```
