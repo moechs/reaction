@@ -8,7 +8,7 @@ It is **environment-specific**. The minimal examples in the plugin READMEs are e
 
 - Use `network_mode: host`, `cap_add: [NET_ADMIN]` and `systemd: false`. Plugins run without `run0` inside containers, so `systemd: false` is required for every plugin in the configuration.
 - Mount the configuration directory read-only at `/etc/reaction` and a writable state directory at `/var/lib/reaction`, as in [`docker-compose.example.yml`](../docker-compose.example.yml).
-- The `hostfw` list files under `/etc/reaction/lists/` must exist in the mounted configuration directory and be readable by reaction. `allow`, `deny` and `cn` are watched for changes.
+- The `hostfw` list files under `/etc/reaction/lists/` must be readable by reaction when present. Missing files are tolerated by default (`watch.wait_for_file: true`) and loaded when they appear; `allow`, `deny` and `cn` are watched for changes.
 - The `container` plugin reads logs through the Engine API, not `/var/lib/docker/containers`. To use the example as written, mount the Docker socket in Compose:
 
   ```yaml

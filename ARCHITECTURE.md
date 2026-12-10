@@ -2,23 +2,23 @@
 
 Here is a high-level overview of the codebase.
 
-*Don't hesitate to create an issue or a merge request if something is unclear, missing or outdated.*
+*Don't hesitate to create an issue or a pull request if something is unclear, missing or outdated.*
 
 ## Build
 
 - `bench/`: Configuration that spawns a very high load on reaction. Useful to test performance improvements and regressions.
 - `build.rs`: permits to create shell completions and man pages on build.
 - `Cargo.toml`, `Cargo.lock`: manifest and dependencies.
-- `config/`: example / test configuration files. Look at its git history to discover more.
-- `Makefile`: Makefile. Resumes useful commands.
+- `config/`: example / test configuration files.
+- `Makefile`: Makefile. Summarizes useful commands.
 - `packaging/`: Files useful for .deb and .tar generation.
 - `release.py`: Build process for a release. Handles cross-compilation, .tar and .deb generation.
-- `.github/workflows/ci.yml`: lint, test and build gates; on `main` and version tags it then builds and pushes the multi-architecture image.
+- `.github/workflows/ci.yml`: lint, test and build gates; only `v*` tag pushes build and publish the multi-architecture image.
 - `docs/RUNTIME_CONTRACT.md`: stable runtime ownership, persistence and failure-policy contracts.
 
 ## Main source code
 
-- `tests/`: Integration tests. They test reaction runtime behavior, persistance, client-daemon communication, plugin integrations.
+- `tests/`: Integration tests. They test reaction runtime behavior, persistence, client-daemon communication, plugin integrations.
 - `src/`: The source code, here we go!
 
 ### Top-level files
@@ -43,7 +43,7 @@ Client code: `reaction show`, `reaction flush`, `reaction trigger`, `reaction ro
 - `test_config.rs`: `test-config` command.
 - `test_regex.rs`: `test-regex` and `test-filter` commands.
 
-### `src/daemon`
+### `src/daemon/`
 
 Daemon runtime structures and logic.
 
@@ -62,12 +62,10 @@ This code has async code, to handle input streams and communication with clients
 
 Persistence layer.
 
-This is a database highly adapted to reaction workload, making reaction faster than when used with general purpose key-value databases
-(heed, sled and fjall crates have been tested).
-Its design is explained in the comments of its files:
+This is a database specialized for reaction's workload. Its design is explained in the comments of its files:
 
 - `lib.rs`: main database code, with its two API structs: Tree and Database.
-- `raw.rs`: low-level part, directly interacting with de/serializisation and files.
+- `raw.rs`: low-level part, directly interacting with de/serialization and files.
 - `time.rs`: time definitions shared with reaction.
 - `helpers.rs`: utilities to ease db deserialization from disk.
 

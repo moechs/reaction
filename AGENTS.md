@@ -13,7 +13,7 @@ reaction is a daemon that watches command output for repeated patterns and runs 
 Repository features:
 
 - Multi-architecture container images (`linux/amd64`, `linux/arm64`) with an inert default config and a Compose deployment example.
-- Config directory/file permission checks and CLI socket path validation with a request timeout.
+- Config directory/file permission checks, daemon-side socket path validation and a 60s client request timeout.
 
 ## Architecture
 
@@ -30,25 +30,25 @@ Repository features:
 ### Plugin API
 
 - `plugins/reaction-plugin/`: shared plugin API and helpers (`shutdown.rs`, `time.rs`, `merge.rs`, `line.rs`).
-- Lifecycle: `manifest` → `load_config` (validation only) → `start` → `close`. An error in `start` aborts reaction startup. If startup fails after a plugin is launched, the daemon closes or terminates it before exiting.
+- Lifecycle: `manifest` → `load_config` → `start` → `close`. `load_config` validates options and creates channels; plugin-local setup such as cluster key generation may also run there, but no lines are emitted before `start`. An error in `start` aborts reaction startup. If startup fails after a plugin is launched, the daemon closes or terminates it before exiting.
 - `load_config` returns one `remoc::rch::mpsc::Receiver<Line>` per stream; `Line = (String, Duration since UNIX epoch)`.
 - Plugin streams have no `eof`/restart handling in core. The plugin keeps senders alive until `close` and owns reconnection logic.
 - A line's `Duration` is the filter's current time, used by `retryperiod` and scheduled actions. `timestamp: receive` is the default for this reason.
-- Runtime logs go to stderr with `DEBUG `/`INFO `/`WARN `/`ERROR ` prefixes; stdin/stdout are reserved for remoc.
+- Runtime logs go to stderr with `DEBUG `, `INFO `, `WARN ` or `ERROR ` prefixes; stdin/stdout are reserved for remoc.
 
 ## Build and deployment
 
 - `Dockerfile.release`: production image; includes all shipped binaries, `config/docker.yml`, `LICENSE` and runtime dependencies.
 - `docker-compose.example.yml`: deployment example with host networking, `NET_ADMIN` and an optional restricted Docker socket proxy.
-- `.github/workflows/ci.yml`: runs the gates on pull requests; on `v*` tags and manual dispatch it builds and pushes the multi-architecture image only after the gates pass, and validates the tag against the `Cargo.toml` version.
+- `.github/workflows/ci.yml`: runs the gates on pull requests, tag pushes and manual dispatch; only `v*` tag pushes build and publish the multi-architecture image after the gates pass, and validate the tag against the `Cargo.toml` version.
 - `.github/dependabot.yml`: automates Cargo, Rust toolchain, GitHub Actions and container base image updates on a weekly schedule.
 - Plugin paths must be absolute. Plugins running inside containers need `systemd: false` because `run0` is unavailable.
-- Default paths: config `/etc/reaction`, state `/var/lib/reaction`, socket `/run/reaction/reaction.sock`.
+- Default paths: config `/etc/reaction` (BSD/illumos also search `/usr/local/etc/reaction`), state `/var/lib/reaction`, socket `/run/reaction/reaction.sock`.
 - Firewall plugins need host networking and `CAP_NET_ADMIN`; iptables must use the nft backend.
 
 ## Conventions
 
-- Config files use `.yml`, `.yaml`, `.json` or `.jsonnet`. Inside a config directory, top-level files with those extensions are loaded.
+- Config files use `.yml`, `.yaml`, `.json` or `.jsonnet`. Inside a config directory, top-level files with those extensions are loaded in filename order; files starting with `.` or `_` are ignored, and permission checks apply to directories and files.
 - Keep builds reproducible with `--locked`.
 - `n_nodes_simultaneous_startup` is ignored because of an upstream QUIC connection race.
 - Inherited configuration and CLI documentation lives upstream; this file documents only repository-specific contracts.

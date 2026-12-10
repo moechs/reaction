@@ -8,7 +8,7 @@ A common usage is to scan ssh and webserver logs, and to ban hosts that cause mu
 
 This repository is a fork of [reaction](https://framagit.org/ppom/reaction), maintained independently as the 3.x series. Prebuilt multi-architecture images are published on Docker Hub as [`moechs/reaction`](https://hub.docker.com/r/moechs/reaction); source and issue tracking are on [GitHub](https://github.com/moechs/reaction).
 
-This fork adds three input plugins, a host firewall action plugin and a notification plugin:
+This fork adds five plugins: three input plugins, a host firewall action plugin and a notification plugin:
 
 - `reaction-plugin-container`: feeds stdout/stderr from running containers into reaction streams via the Docker Engine API or Podman's Docker-compatible API. See [`plugins/reaction-plugin-container/README.md`](plugins/reaction-plugin-container/README.md).
 - `reaction-plugin-file`: follows text files and glob patterns, handling rotation, truncation and start position without an external `tail` process. See [`plugins/reaction-plugin-file/README.md`](plugins/reaction-plugin-file/README.md).
@@ -32,7 +32,7 @@ Review configuration and privileges carefully before production deployment.
 
 ### Container image
 
-Prebuilt multi-architecture images are available on Docker Hub as [`moechs/reaction`](https://hub.docker.com/r/moechs/reaction). See [`docker-compose.example.yml`](./docker-compose.example.yml) for a minimal deployment example and [`docs/DEPLOYMENT_EXAMPLE.md`](docs/DEPLOYMENT_EXAMPLE.md) for a full Docker Compose configuration combining `container`, `hostfw` and `cluster`; host firewall deployment notes are in [`plugins/reaction-plugin-hostfw/README.md`](plugins/reaction-plugin-hostfw/README.md).
+Prebuilt multi-architecture images are available on Docker Hub as [`moechs/reaction`](https://hub.docker.com/r/moechs/reaction). See [`docker-compose.example.yml`](./docker-compose.example.yml) for a minimal deployment example and [`docs/DEPLOYMENT_EXAMPLE.md`](docs/DEPLOYMENT_EXAMPLE.md) for the full reaction configuration used with Docker Compose, combining `container`, `hostfw` and `cluster`; host firewall deployment notes are in [`plugins/reaction-plugin-hostfw/README.md`](plugins/reaction-plugin-hostfw/README.md).
 
 Firewall plugins require host networking and `CAP_NET_ADMIN`. When `iptables` or `ip6tables` are installed, they must use the `nf_tables` backend. Plugins running inside containers must set `systemd: false` because `run0` is unavailable.
 
@@ -53,7 +53,7 @@ make install_systemd
 
 `.yml`, `.yaml`, `.json` and [`.jsonnet`](https://jsonnet.org/) files are supported.
 
-Configuration files are loaded from `/etc/reaction` by default. They must not be accessible by group or others (`chmod 600` is typical); when reaction runs as root, they must be owned by root. See [`config/example.yml`](./config/example.yml), [`config/example.jsonnet`](./config/example.jsonnet) and [`config/README.md`](./config/README.md) for format notes and examples. The [project wiki](https://reaction.ppom.me/intro/) covers configuration concepts; fork-specific runtime behavior is documented in [`docs/RUNTIME_CONTRACT.md`](docs/RUNTIME_CONTRACT.md). The minimal examples below are environment-neutral; container-specific settings are described under [Container image](#container-image).
+Configuration files are loaded from `/etc/reaction` by default (on BSD/illumos, `/usr/local/etc/reaction` is also searched). They must not be accessible by group or others (`chmod 600` is typical); when reaction runs as root, they must be owned by root. See [`config/example.yml`](./config/example.yml), [`config/example.jsonnet`](./config/example.jsonnet) and [`config/README.md`](./config/README.md) for format notes and examples. The [project wiki](https://reaction.ppom.me/intro/) covers configuration concepts; fork-specific runtime behavior is documented in [`docs/RUNTIME_CONTRACT.md`](docs/RUNTIME_CONTRACT.md). The minimal examples below are environment-neutral; container-specific settings are described under [Container image](#container-image).
 
 This minimal example (ipv4 only) shows what's needed to prevent brute force attacks on an ssh server:
 
@@ -91,9 +91,9 @@ streams:
         retryperiod: '6h'
         actions:
           ban:
-            cmd: [ 'iptables', '-w', '-I', 'reaction', '1', '-s', '<ip>', '-j', 'DROP' ]
+            cmd: [ 'iptables', '-w', '-A', 'reaction', '-s', '<ip>', '-j', 'DROP' ]
           unban:
-            cmd: [ 'iptables', '-w', '-D', 'reaction', '1', '-s', '<ip>', '-j', 'DROP' ]
+            cmd: [ 'iptables', '-w', '-D', 'reaction', '-s', '<ip>', '-j', 'DROP' ]
             after: '48h'
 ```
 
@@ -121,15 +121,15 @@ local banFor(time) = {
     },
   },
   start: [
-    ['iptables', '-N', 'reaction'],
-    ['iptables', '-I', 'INPUT', '-p', 'all', '-j', 'reaction'],
-    ['iptables', '-I', 'FORWARD', '-p', 'all', '-j', 'reaction'],
+    ['iptables', '-w', '-N', 'reaction'],
+    ['iptables', '-w', '-I', 'INPUT', '-p', 'all', '-j', 'reaction'],
+    ['iptables', '-w', '-I', 'FORWARD', '-p', 'all', '-j', 'reaction'],
   ],
   stop: [
-    ['iptables', '-D', 'INPUT', '-p', 'all', '-j', 'reaction'],
-    ['iptables', '-D', 'FORWARD', '-p', 'all', '-j', 'reaction'],
-    ['iptables', '-F', 'reaction'],
-    ['iptables', '-X', 'reaction'],
+    ['iptables', '-w', '-D', 'INPUT', '-p', 'all', '-j', 'reaction'],
+    ['iptables', '-w', '-D', 'FORWARD', '-p', 'all', '-j', 'reaction'],
+    ['iptables', '-w', '-F', 'reaction'],
+    ['iptables', '-w', '-X', 'reaction'],
   ],
   streams: {
     ssh: {
@@ -139,8 +139,8 @@ local banFor(time) = {
           regex: [
             @'authentication failure;.*rhost=<ip>',
             @'Failed password for .* from <ip>',
-            @'banner exchange: Connection from <ip> port [0-9]*: invalid format',
             @'Invalid user .* from <ip>',
+            @'banner exchange: Connection from <ip> port [0-9]*: invalid format',
           ],
           retry: 3,
           retryperiod: '6h',
@@ -163,7 +163,7 @@ The embedded database defaults to `/var/lib/reaction` and can be relocated with 
 ### CLI
 
 - `reaction start` runs the server
-- `reaction show` shows pending actions (ie. current bans)
+- `reaction show` shows current matches and pending actions (ie. current bans)
 - `reaction flush` runs pending actions immediately (ie. clears bans); pattern arguments limit both flushed state and pending actions to matching items
 - `reaction trigger <STREAM.FILTER> [NAME=PATTERN...]` manually triggers a filter (ie. runs a custom ban)
 - `reaction rotate` rotates the state database
@@ -176,13 +176,13 @@ The embedded database defaults to `/var/lib/reaction` and can be relocated with 
 
 - [`AGENTS.md`](AGENTS.md) — authoritative contributor and AI specification: architecture boundaries, development checks, tests, documentation rules and Git conventions.
 - [`docs/RUNTIME_CONTRACT.md`](docs/RUNTIME_CONTRACT.md) — stable runtime and configuration contracts.
-- [`docs/DEPLOYMENT_EXAMPLE.md`](docs/DEPLOYMENT_EXAMPLE.md) — Docker Compose deployment example combining `container`, `hostfw` and `cluster`.
+- [`docs/DEPLOYMENT_EXAMPLE.md`](docs/DEPLOYMENT_EXAMPLE.md) — reaction configuration for a Docker Compose deployment combining `container`, `hostfw` and `cluster`.
 - [`ARCHITECTURE.md`](ARCHITECTURE.md) — codebase tour; does not override `AGENTS.md`.
 - [`CHANGELOG.md`](CHANGELOG.md) — release history.
 
 ## Contributing
 
-Contributions are welcome. For any substantial feature, please open an issue in [the GitHub repository](https://github.com/moechs/reaction/issues) first. Read [`ARCHITECTURE.md`](ARCHITECTURE.md) before making changes.
+Contributions are welcome. For any substantial feature, please open an issue in [the GitHub repository](https://github.com/moechs/reaction/issues) first. Read [`AGENTS.md`](AGENTS.md), [`ARCHITECTURE.md`](ARCHITECTURE.md) and [`docs/RUNTIME_CONTRACT.md`](docs/RUNTIME_CONTRACT.md) before making changes.
 
 ## Origin and license
 
@@ -192,7 +192,7 @@ Historical and community resources from the original project:
 
 - [Rationale](https://framagit.org/ppom/reaction#rationale), [introduction](https://blog.ppom.me/en-reaction) and [v2 article](https://blog.ppom.me/en-reaction-v2)
 - [Documentation wiki](https://reaction.ppom.me) and [NixOS module](https://search.nixos.org/options?channel=26.05&query=services.reaction)
-- [Release binaries](https://framagit.org/ppom/reaction/-/releases) (x86-64) and [packaging status](https://repology.org/project/reaction-fail2ban/versions)
+- [Packaging status](https://repology.org/project/reaction-fail2ban/versions)
 - Community: [Matrix rooms](https://matrix.to/#/#reaction-users-en:club1.fr), `reaction` at `ppom.me`, [Fediverse](https://rivals.space/@reaction)
 - [Legacy `ip46tables`/`nft46` helpers](https://framagit.org/ppom/reaction/-/tree/b7d997ca5e9a69c8572bb2ec9d27d0eb03b3cb9f/helpers_c)
 - Funding: [NGI0 Core / NLnet](https://nlnet.nl/core) (2025–2026); see the [original README](https://framagit.org/ppom/reaction#funding)
@@ -200,6 +200,8 @@ Historical and community resources from the original project:
 ![NLnet logo](logo/nlnet.svg)
 
 ### Contribution principles
+
+The following principles are inherited from the original project:
 
 > We, as participants in the open source ecosystem, are ethically responsible for the software
 > and hardware we help create - as it can be used to perpetuate inequalities or help empower
