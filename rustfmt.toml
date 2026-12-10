@@ -1,0 +1,3 @@
+# Keep formatting consistent with the workspace edition and LF line endings.
+edition = "2024"
+newline_style = "Unix"
