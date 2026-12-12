@@ -110,3 +110,14 @@ tokio-util = { version = "0.7.20" }
 tracing = "0.1.44"
 reaction-plugin = { path = "plugins/reaction-plugin" }
 treedb = { path = "crates/treedb" }
+
+[profile.release]
+opt-level = 3
+lto = "fat"
+codegen-units = 1
+panic = "unwind"
+strip = "symbols"
+debug = false
+debug-assertions = false
+overflow-checks = false
+incremental = false

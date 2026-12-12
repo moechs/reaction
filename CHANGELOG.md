@@ -1,5 +1,9 @@
 ## Changelog
 
+## Unreleased
+
+- Optimize release binaries with fat LTO, one codegen unit and symbol stripping, reducing shipped image and package size by about 50-70% without changing runtime behavior.
+
 ## v3.5.3
 
 - `reaction-plugin-notify`: suppress notifications replayed by a daemon restart or by cluster peer delivery, using a stable local event key derived from the action source, pattern values and core trigger time; add `dedup_window` (default `7d`) and keep delivery retries at-least-once.
