@@ -24,6 +24,10 @@ use crate::{
 
 const READ_BUFFER_SIZE: usize = 8192;
 const MAX_READ_BYTES_PER_STEP: u64 = 1024 * 1024;
+/// Upper bound for draining a rotated/removed descriptor. Draining normally
+/// keeps `pending` near one chunk because lines are emitted while reading; this
+/// caps memory if the reaction stream stays full during a drain.
+const MAX_DRAIN_BYTES: u64 = 64 * 1024 * 1024;
 
 pub struct Follower {
     path: PathBuf,
@@ -289,15 +293,37 @@ impl Follower {
             self.read_offset += read as u64;
             total += read as u64;
         }
+        // Bound the trailing incomplete line once per step, after the file
+        // borrow ends. Excess bytes would be truncated at emit time anyway.
+        if total > 0 {
+            self.bound_pending();
+        }
         Ok(total)
     }
 
     async fn drain_and_detach(&mut self, emit: bool) {
         if let Some(mut file) = self.file.take() {
             let mut buffer = [0u8; READ_BUFFER_SIZE];
-            let mut total = 0u64;
+            // Drain to true EOF. Rotation/removal must not silently discard
+            // buffered log lines just because there is more than one step's
+            // worth of data left on the old descriptor. Completed lines are
+            // emitted while reading so `pending` stays close to one chunk.
+            let mut drained = 0u64;
             loop {
-                if total >= MAX_READ_BYTES_PER_STEP {
+                // Shutdown or a closed stream ends delivery: stop instead of
+                // spending one send timeout per chunk on a stream that will
+                // not accept more lines.
+                if self.shutdown.is_shutdown() || self.stream_stop.is_cancelled() {
+                    break;
+                }
+                if drained >= MAX_DRAIN_BYTES {
+                    self.throttle.warn(
+                        self.log_key("drain_limit"),
+                        format!(
+                            "{}: stopped draining after {drained} bytes; remaining lines on the old file are dropped",
+                            self.path.display()
+                        ),
+                    );
                     break;
                 }
                 match file.read(&mut buffer).await {
@@ -305,7 +331,18 @@ impl Follower {
                     Ok(read) => {
                         self.pending.extend_from_slice(&buffer[..read]);
                         self.read_offset += read as u64;
-                        total += read as u64;
+                        drained += read as u64;
+                        self.bound_pending();
+                        if emit && let Err(err) = self.emit_complete_lines_inner(false).await {
+                            self.throttle.warn(
+                                self.log_key("emit"),
+                                format!(
+                                    "cannot emit drained lines from {}: {err}",
+                                    self.path.display()
+                                ),
+                            );
+                            break;
+                        }
                     }
                     Err(err) => {
                         self.throttle.warn(
@@ -317,7 +354,11 @@ impl Follower {
                 }
             }
 
-            if emit && let Err(err) = self.emit_complete_lines_inner(false).await {
+            let interrupted = self.shutdown.is_shutdown() || self.stream_stop.is_cancelled();
+            if emit
+                && !interrupted
+                && let Err(err) = self.emit_complete_lines_inner(false).await
+            {
                 self.throttle.warn(
                     self.log_key("emit"),
                     format!(
@@ -437,9 +478,42 @@ impl Follower {
         }
     }
 
+    fn bound_pending(&mut self) {
+        let limit = self.options.max_line_bytes;
+        let dropped = bound_incomplete_line(&mut self.pending, limit);
+        if dropped > 0 {
+            self.throttle.warn(
+                self.log_key("long_line"),
+                format!(
+                    "{}: incomplete line exceeded {limit} bytes; dropped {dropped} unnewline-terminated bytes",
+                    self.path.display()
+                ),
+            );
+        }
+    }
+
     fn log_key(&self, reason: &str) -> String {
         format!("{}:{reason}", self.path.display())
     }
+}
+
+/// Drop bytes from a trailing incomplete line that exceeds `limit`, keeping
+/// the leading bytes that line truncation at emit time would retain. Returns
+/// the number of bytes dropped. Complete lines before the last newline are
+/// never touched.
+fn bound_incomplete_line(pending: &mut Vec<u8>, limit: usize) -> usize {
+    let line_start = pending
+        .iter()
+        .rposition(|byte| *byte == b'\n')
+        .map_or(0, |pos| pos + 1);
+    let incomplete_len = pending.len() - line_start;
+    if incomplete_len <= limit {
+        return 0;
+    }
+    let keep_end = line_start + limit;
+    let dropped = incomplete_len - limit;
+    pending.drain(keep_end..);
+    dropped
 }
 
 fn truncate_str(text: &str, max_bytes: usize) -> String {
@@ -451,4 +525,38 @@ fn truncate_str(text: &str, max_bytes: usize) -> String {
         end -= 1;
     }
     text[..end].to_string()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::bound_incomplete_line;
+
+    #[test]
+    fn incomplete_line_is_bounded_without_touching_complete_lines() {
+        let mut pending = b"first\nsecond\nabcdefghij".to_vec();
+        let dropped = bound_incomplete_line(&mut pending, 4);
+
+        assert_eq!(dropped, 6);
+        assert_eq!(pending, b"first\nsecond\nabcd");
+    }
+
+    #[test]
+    fn short_incomplete_line_is_left_untouched() {
+        let mut pending = b"first\nabc".to_vec();
+        let dropped = bound_incomplete_line(&mut pending, 16);
+
+        assert_eq!(dropped, 0);
+        assert_eq!(pending, b"first\nabc");
+    }
+
+    #[test]
+    fn repeated_appends_keep_pending_bounded() {
+        let mut pending = Vec::new();
+        for _ in 0..100 {
+            pending.extend_from_slice(b"x".repeat(4096).as_slice());
+            bound_incomplete_line(&mut pending, 1024);
+        }
+
+        assert_eq!(pending.len(), 1024);
+    }
 }

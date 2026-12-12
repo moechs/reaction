@@ -467,6 +467,39 @@ async fn stop_cancellation_drains_remaining_complete_lines() {
 }
 
 #[tokio::test]
+async fn shutdown_interrupts_a_stalled_rotation_drain() {
+    let dir = TempDir::new().unwrap();
+    let path = dir.path().join("app.log");
+    write_file(&path, b"first\n");
+
+    // Two slots, one of which is already used below, so the drain fills the
+    // stream and then waits out the send timeout for every chunk.
+    let harness = spawn_follower_with_capacity(
+        &path,
+        stream_options(&path, Start::End),
+        plugin_options(),
+        2,
+    )
+    .await;
+
+    append_file(&path, "second\n");
+    tokio::time::sleep(Duration::from_millis(50)).await;
+
+    // Appending and rotating without yielding keeps the follower from reading
+    // the old descriptor before it is rotated.
+    append_file(&path, &"old line\n".repeat(64 * 1024));
+    std::fs::rename(&path, dir.path().join("app.log.1")).unwrap();
+    write_file(&path, b"new\n");
+    tokio::time::sleep(Duration::from_millis(50)).await;
+
+    harness.controller.ask_shutdown();
+    timeout(Duration::from_secs(1), harness.handle)
+        .await
+        .expect("shutdown must not wait for a stalled drain")
+        .unwrap();
+}
+
+#[tokio::test]
 async fn missing_file_is_retried_when_waiting_is_enabled() {
     let dir = TempDir::new().unwrap();
     let path = dir.path().join("app.log");
@@ -937,6 +970,26 @@ async fn mtime_detection_does_not_reset_on_normal_append() {
     tokio::time::sleep(Duration::from_millis(20)).await;
     append_file(&path, "second\n");
     assert_eq!(recv_line(&mut harness.rx).await.0, "second");
+
+    harness.controller.ask_shutdown();
+    let _ = harness.handle.await;
+}
+
+#[tokio::test]
+async fn unterminated_long_line_is_bounded_then_emitted_truncated() {
+    let dir = TempDir::new().unwrap();
+    let path = dir.path().join("app.log");
+    write_file(&path, b"a".repeat(100_000).as_slice());
+
+    let mut options = stream_options(&path, Start::Beginning);
+    options.max_line_bytes = 100;
+
+    let mut harness = spawn_follower(&path, options, plugin_options()).await;
+    // Let the follower read and bound the unterminated line, then terminate it.
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    append_file(&path, "\n");
+
+    assert_eq!(recv_line(&mut harness.rx).await.0, "a".repeat(100));
 
     harness.controller.ask_shutdown();
     let _ = harness.handle.await;
