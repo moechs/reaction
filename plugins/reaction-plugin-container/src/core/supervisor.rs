@@ -45,6 +45,22 @@ pub struct Sink {
 type Key = (usize, String);
 type Cursors = Arc<Mutex<HashMap<Key, Cursor>>>;
 
+/// Forget cursors for removed containers so a later container reusing the
+/// same ID starts from its own baseline instead of a stale position, and so
+/// an in-flight follower cannot write the stale cursor back.
+fn forget_keys(
+    cursors: &Mutex<HashMap<Key, Cursor>>,
+    forgotten: &Mutex<HashSet<Key>>,
+    keys: &[Key],
+) {
+    let mut forgotten = forgotten.lock().unwrap();
+    let mut cursors = cursors.lock().unwrap();
+    for key in keys {
+        forgotten.insert(key.clone());
+        cursors.remove(key);
+    }
+}
+
 /// Shared between the supervisor and one follower.
 struct FollowerState {
     /// Latest metadata (refreshed on rename), used for prefixes and messages.
@@ -136,15 +152,20 @@ impl<R: Runtime> Supervisor<R> {
                     containers.iter().map(|meta| meta.id.as_str()).collect();
                 // A container missing from the snapshot stopped while the
                 // event stream was down: stop following it instead of relying
-                // on a `die` event that was never delivered.
-                self.followers.retain(|(_, id), f| {
-                    if running.contains(id.as_str()) {
-                        true
-                    } else {
-                        f.cancel.cancel();
-                        false
-                    }
-                });
+                // on a `die` event that was never delivered. Drop its cursor
+                // and mark it forgotten just like a `Down { removed: true }`
+                // event, otherwise a later container reusing the same id would
+                // resume from a stale cursor and lose its early lines.
+                let gone: Vec<Key> = self
+                    .followers
+                    .keys()
+                    .filter(|(_, id)| !running.contains(id.as_str()))
+                    .cloned()
+                    .collect();
+                forget_keys(&self.cursors, &self.forgotten, &gone);
+                for key in gone {
+                    self.followers.remove(&key).unwrap().cancel.cancel();
+                }
                 for meta in containers {
                     self.up(meta, true);
                 }
@@ -158,14 +179,7 @@ impl<R: Runtime> Supervisor<R> {
                         .filter(|(_, cid)| *cid == id)
                         .cloned()
                         .collect();
-                    {
-                        let mut forgotten = self.forgotten.lock().unwrap();
-                        let mut cursors = self.cursors.lock().unwrap();
-                        for key in &keys {
-                            forgotten.insert(key.clone());
-                            cursors.remove(key);
-                        }
-                    }
+                    forget_keys(&self.cursors, &self.forgotten, &keys);
                     for key in keys {
                         self.followers.remove(&key).unwrap().cancel.cancel();
                     }
@@ -449,4 +463,36 @@ fn render_prefixes(options: &StreamOptions, meta: &ContainerMeta) -> Option<(Str
     options.prefix.render(meta, Source::Stdout, &mut stdout);
     options.prefix.render(meta, Source::Stderr, &mut stderr);
     Some((stdout, stderr))
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::{Duration, UNIX_EPOCH};
+
+    use super::*;
+
+    #[test]
+    fn forget_keys_removes_cursors_and_marks_keys_forgotten() {
+        let gone: Key = (0, "gone".into());
+        let kept: Key = (0, "kept".into());
+        let cursors = Mutex::new(HashMap::from([
+            (
+                gone.clone(),
+                Cursor::new(UNIX_EPOCH + Duration::from_secs(10)),
+            ),
+            (
+                kept.clone(),
+                Cursor::new(UNIX_EPOCH + Duration::from_secs(20)),
+            ),
+        ]));
+        let forgotten = Mutex::new(HashSet::new());
+
+        forget_keys(&cursors, &forgotten, std::slice::from_ref(&gone));
+
+        let cursors = cursors.lock().unwrap();
+        assert!(!cursors.contains_key(&gone));
+        assert!(cursors.contains_key(&kept));
+        assert!(forgotten.lock().unwrap().contains(&gone));
+        assert!(!forgotten.lock().unwrap().contains(&kept));
+    }
 }

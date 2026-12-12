@@ -2,17 +2,33 @@
 
 use std::time::SystemTime;
 
+/// Split a `timestamps=1` prefix (`2006-01-02T15:04:05.999999999Z `) from the
+/// start of a line. Returns the line unchanged when there is no valid prefix.
+pub fn split_timestamp(line: &[u8]) -> (Option<SystemTime>, &[u8]) {
+    // RFC 3339 with nanoseconds and a numeric offset is at most 35 bytes.
+    let head = &line[..line.len().min(40)];
+    if let Some(space) = head.iter().position(|b| *b == b' ')
+        && let Ok(text) = std::str::from_utf8(&head[..space])
+        && let Ok(ts) = chrono::DateTime::parse_from_rfc3339(text)
+    {
+        return (Some(SystemTime::from(ts)), &line[space + 1..]);
+    }
+    (None, line)
+}
+
 /// Reassembles lines from chunks of one output (stdout or stderr).
 ///
 /// A line keeps the timestamp of the chunk it started in. Lines longer than
 /// `max_bytes` are truncated, and the rest of the line is discarded until the
-/// next newline.
+/// next newline. When `strip_timestamps` is set, each line's own `timestamps=1`
+/// prefix is removed and used as that line's timestamp.
 #[derive(Debug)]
 pub struct LineAssembler {
     buf: Vec<u8>,
     ts: Option<SystemTime>,
     in_line: bool,
     max_bytes: usize,
+    strip_timestamps: bool,
 }
 
 impl LineAssembler {
@@ -22,7 +38,15 @@ impl LineAssembler {
             ts: None,
             in_line: false,
             max_bytes,
+            strip_timestamps: false,
         }
+    }
+
+    /// Strip each line's own RFC 3339 timestamp prefix and use it as the
+    /// line's timestamp (Docker/Podman `timestamps=1` output).
+    pub fn strip_timestamps(mut self) -> Self {
+        self.strip_timestamps = true;
+        self
     }
 
     /// Feed one chunk. Completed lines (without `\n`) are pushed into `out`.
@@ -36,6 +60,16 @@ impl LineAssembler {
             if !self.in_line {
                 self.in_line = true;
                 self.ts = ts;
+                if self.strip_timestamps {
+                    let (line_ts, rest) = split_timestamp(data);
+                    self.ts = line_ts.or(ts);
+                    data = rest;
+                    if data.is_empty() {
+                        // The whole chunk was just a timestamp prefix; the
+                        // following chunk continues this line.
+                        break;
+                    }
+                }
             }
             let (segment, rest, complete) = match data.iter().position(|b| *b == b'\n') {
                 Some(i) => (&data[..i], &data[i + 1..], true),
@@ -54,7 +88,9 @@ impl LineAssembler {
 
     /// Return the pending partial line, if any (call at end of stream).
     pub fn flush(&mut self) -> Option<(Vec<u8>, Option<SystemTime>)> {
-        if !self.in_line {
+        // An empty buffer with `in_line` set means only a timestamp prefix was
+        // seen; that is not a line, so nothing is emitted for it.
+        if !self.in_line || self.buf.is_empty() {
             return None;
         }
         self.in_line = false;
@@ -144,6 +180,52 @@ mod tests {
     }
 
     #[test]
+    fn multi_line_chunk_strips_each_timestamp() {
+        let mut a = LineAssembler::new(1024).strip_timestamps();
+        let mut out = vec![];
+        a.push(
+            b"2026-11-22T10:00:01Z first\n2026-11-22T10:00:02Z second\n",
+            None,
+            &mut out,
+        );
+
+        assert_eq!(
+            out,
+            vec![
+                (b"first".to_vec(), t_from_rfc3339("2026-11-22T10:00:01Z")),
+                (b"second".to_vec(), t_from_rfc3339("2026-11-22T10:00:02Z")),
+            ]
+        );
+    }
+
+    fn t_from_rfc3339(s: &str) -> Option<SystemTime> {
+        Some(SystemTime::from(
+            chrono::DateTime::parse_from_rfc3339(s).unwrap(),
+        ))
+    }
+
+    #[test]
+    fn timestamp_prefix_parses_nanoseconds_and_offsets() {
+        let (ts, rest) = split_timestamp(b"2026-11-22T10:00:01.123456789Z hello\n");
+        assert_eq!(rest, b"hello\n");
+        assert_eq!(
+            ts.unwrap()
+                .duration_since(UNIX_EPOCH)
+                .unwrap()
+                .subsec_nanos(),
+            123_456_789
+        );
+
+        let (ts, rest) = split_timestamp(b"2026-11-22T10:00:01+02:00 x");
+        assert!(ts.is_some());
+        assert_eq!(rest, b"x");
+
+        let (ts, rest) = split_timestamp(b"no timestamp here");
+        assert!(ts.is_none());
+        assert_eq!(rest, b"no timestamp here");
+    }
+
+    #[test]
     fn split_and_join() {
         let mut a = LineAssembler::new(1024);
         let mut out = vec![];
@@ -208,5 +290,15 @@ mod tests {
         // A lone ESC at the end is dropped; normal text is untouched.
         assert_eq!(to_text(b"\x1b"), "");
         assert_eq!(to_text(b"plain text"), "plain text");
+    }
+
+    #[test]
+    fn chunk_with_only_a_timestamp_prefix_emits_nothing_at_flush() {
+        let mut a = LineAssembler::new(1024).strip_timestamps();
+        let mut out = vec![];
+        a.push(b"2026-11-22T10:00:01Z ", None, &mut out);
+
+        assert!(out.is_empty(), "no complete line yet");
+        assert_eq!(a.flush(), None, "a lone timestamp prefix is not a line");
     }
 }

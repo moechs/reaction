@@ -334,20 +334,6 @@ async fn event_to_runtime(
     }
 }
 
-/// Split the `timestamps=1` prefix (`2006-01-02T15:04:05.999999999Z `) from a
-/// chunk. Returns the chunk unchanged when there is no valid prefix.
-pub fn split_timestamp(chunk: &[u8]) -> (Option<SystemTime>, &[u8]) {
-    // RFC 3339 with nanoseconds and a numeric offset is at most 35 bytes.
-    let head = &chunk[..chunk.len().min(40)];
-    if let Some(space) = head.iter().position(|b| *b == b' ')
-        && let Ok(text) = std::str::from_utf8(&head[..space])
-        && let Ok(ts) = chrono::DateTime::parse_from_rfc3339(text)
-    {
-        return (Some(SystemTime::from(ts)), &chunk[space + 1..]);
-    }
-    (None, chunk)
-}
-
 /// Per-connection state turning bollard chunks into lines.
 struct LogDecoder {
     stdout: LineAssembler,
@@ -357,8 +343,8 @@ struct LogDecoder {
 impl LogDecoder {
     fn new(max_line_bytes: usize) -> Self {
         Self {
-            stdout: LineAssembler::new(max_line_bytes),
-            stderr: LineAssembler::new(max_line_bytes),
+            stdout: LineAssembler::new(max_line_bytes).strip_timestamps(),
+            stderr: LineAssembler::new(max_line_bytes).strip_timestamps(),
         }
     }
 
@@ -371,13 +357,14 @@ impl LogDecoder {
             LogOutput::StdErr { message } => (Source::Stderr, message),
             LogOutput::StdIn { .. } => return,
         };
-        let (ts, data) = split_timestamp(&message);
         let assembler = match source {
             Source::Stdout => &mut self.stdout,
             Source::Stderr => &mut self.stderr,
         };
         let mut lines = Vec::new();
-        assembler.push(data, ts, &mut lines);
+        // Each line carries its own timestamps=1 prefix; the assembler strips
+        // it per line so multi-line chunks keep correct text and timestamps.
+        assembler.push(&message, None, &mut lines);
         pending.extend(
             lines
                 .into_iter()
@@ -435,26 +422,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn timestamps() {
-        let (ts, rest) = split_timestamp(b"2026-11-22T10:00:01.123456789Z hello world\n");
-        assert_eq!(rest, b"hello world\n");
-        let ts = ts.unwrap().duration_since(UNIX_EPOCH).unwrap();
-        assert_eq!(ts.subsec_nanos(), 123_456_789);
-
-        let (ts, rest) = split_timestamp(b"2026-11-22T10:00:01+02:00 x");
-        assert!(ts.is_some());
-        assert_eq!(rest, b"x");
-
-        let (ts, rest) = split_timestamp(b"no timestamp here");
-        assert!(ts.is_none());
-        assert_eq!(rest, b"no timestamp here");
-
-        let (ts, rest) = split_timestamp(b"");
-        assert!(ts.is_none());
-        assert_eq!(rest, b"");
-    }
-
-    #[test]
     fn decoder_joins_partial_chunks() {
         let mut decoder = LogDecoder::new(1024);
         let mut pending = VecDeque::new();
@@ -462,7 +429,9 @@ mod tests {
             message: Bytes::from_static(s.as_bytes()),
         };
         decoder.feed(out("2026-11-22T10:00:01Z part1-"), &mut pending);
-        decoder.feed(out("2026-11-22T10:00:02Z part2\n"), &mut pending);
+        // A continuation chunk carries no timestamp prefix: Docker only
+        // prefixes the start of each line, not every chunk.
+        decoder.feed(out("part2\n"), &mut pending);
         decoder.feed(
             LogOutput::StdErr {
                 message: Bytes::from_static(b"2026-11-22T10:00:03Z err\n"),
@@ -494,6 +463,28 @@ mod tests {
                 (Source::Stdout, "tail".into()),
             ]
         );
+    }
+
+    #[test]
+    fn multi_line_chunk_strips_each_line_timestamp() {
+        let mut decoder = LogDecoder::new(1024);
+        let mut pending = VecDeque::new();
+        decoder.feed(
+            LogOutput::StdOut {
+                message: Bytes::from_static(
+                    b"2026-11-22T10:00:01Z first\n2026-11-22T10:00:02Z second\n",
+                ),
+            },
+            &mut pending,
+        );
+
+        let lines: Vec<_> = pending.into_iter().map(|line| line.unwrap()).collect();
+        assert_eq!(lines.len(), 2);
+        assert_eq!(lines[0].data, b"first");
+        assert_eq!(lines[1].data, b"second");
+        let first = lines[0].ts.unwrap().duration_since(UNIX_EPOCH).unwrap();
+        let second = lines[1].ts.unwrap().duration_since(UNIX_EPOCH).unwrap();
+        assert_eq!((second - first).as_secs(), 1);
     }
 
     #[test]
