@@ -1,7 +1,7 @@
 use reqwest::Client;
 use serde_json::json;
 
-use super::{NotifyError, request_json};
+use super::{NotifyError, display_value, request_json};
 use crate::{config::Common, store::Delivery};
 
 pub async fn send(
@@ -14,10 +14,10 @@ pub async fn send(
         "text": delivery.message,
         "attachments": [{
             "title": delivery.title,
-            "text": delivery.notification["sources"],
+            "text": display_value(&delivery.notification["sources"]),
             "fields": [
-                {"title": "count", "value": delivery.notification["count"].to_string(), "short": true},
-                {"title": "stream", "value": delivery.notification["stream"].as_str().unwrap_or(""), "short": true},
+                {"title": "count", "value": display_value(&delivery.notification["count"]), "short": true},
+                {"title": "stream", "value": display_value(&delivery.notification["stream"]), "short": true},
             ],
         }],
     });

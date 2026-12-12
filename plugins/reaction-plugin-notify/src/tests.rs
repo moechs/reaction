@@ -958,3 +958,137 @@ async fn channel_error_inside_a_200_response_is_not_treated_as_success() {
 
     runtime.stop().await;
 }
+
+#[tokio::test]
+async fn distinct_streams_do_not_merge_into_one_notification() {
+    let mock = MockHttp::start(vec![200, 200]).await;
+    let dir = tempfile::tempdir().expect("tempdir");
+    let mut cfg = webhook_config(&mock.url());
+    cfg["merge_window"] = serde_json::json!("200ms");
+    let runtime = spawn_runtime(parse_config(cfg), dir.path());
+
+    let opts = settings(Duration::from_millis(200));
+    let mut from_nginx = event("192.0.2.10", "nginx.badlogin.alert", opts.clone());
+    from_nginx.stream = "nginx".into();
+    from_nginx.event_key = event_key(
+        &from_nginx.source,
+        &from_nginx.values,
+        &from_nginx.trigger_time,
+    );
+    let from_ssh = event("192.0.2.10", "ssh.failedlogin.alert", opts);
+
+    runtime.tx.send(from_ssh).await.unwrap();
+    runtime.tx.send(from_nginx).await.unwrap();
+
+    let requests = wait_for_requests(&mock, 2).await;
+    assert_eq!(requests.len(), 2, "different streams must not merge");
+
+    runtime.stop().await;
+}
+
+#[tokio::test]
+async fn shutdown_flushes_pending_notification() {
+    let mock = MockHttp::start(vec![200]).await;
+    let dir = tempfile::tempdir().expect("tempdir");
+    let mut cfg = webhook_config(&mock.url());
+    cfg["merge_window"] = serde_json::json!("2s");
+    let runtime = spawn_runtime(parse_config(cfg), dir.path());
+
+    let opts = settings(Duration::from_secs(2));
+    runtime
+        .tx
+        .send(event("192.0.2.77", "ssh.f.a", opts))
+        .await
+        .unwrap();
+
+    // Wait until the event is pending inside its merge window.
+    for _ in 0..100 {
+        if !runtime.store.lock().await.pending().is_empty() {
+            break;
+        }
+        sleep(Duration::from_millis(20)).await;
+    }
+    assert_eq!(runtime.store.lock().await.pending().len(), 1);
+    assert_eq!(mock.requests().await.len(), 0);
+
+    runtime.stop().await;
+    let requests = wait_for_requests(&mock, 1).await;
+    assert_eq!(
+        requests.len(),
+        1,
+        "pending notification must be flushed on shutdown"
+    );
+}
+
+#[tokio::test]
+async fn alertmanager_annotations_are_strings() {
+    let mock = MockHttp::start(vec![200]).await;
+    let dir = tempfile::tempdir().expect("tempdir");
+    let cfg = parse_config(serde_json::json!({
+        "merge_window": "0s",
+        "receivers": {
+            "am": {
+                "type": "alertmanager",
+                "url": mock.url(),
+                "timeout": "1s",
+            }
+        }
+    }));
+    let runtime = spawn_runtime(cfg, dir.path());
+
+    let mut opts = settings(Duration::ZERO);
+    opts.receivers = vec!["am".into()];
+    runtime
+        .tx
+        .send(event("192.0.2.10", "ssh.f.a", opts))
+        .await
+        .unwrap();
+
+    let requests = wait_for_requests(&mock, 1).await;
+    assert_eq!(requests.len(), 1);
+    let alert = &requests[0].body[0];
+    assert!(
+        alert["annotations"]["sources"].is_string(),
+        "sources must be a string"
+    );
+    assert!(
+        alert["annotations"]["count"].is_string(),
+        "count must be a string"
+    );
+    for (_, value) in alert["labels"].as_object().unwrap() {
+        assert!(value.is_string(), "label values must be strings");
+    }
+
+    runtime.stop().await;
+}
+
+#[tokio::test]
+async fn slack_attachment_text_is_string() {
+    let mock = MockHttp::start(vec![200]).await;
+    let dir = tempfile::tempdir().expect("tempdir");
+    let cfg = parse_config(serde_json::json!({
+        "merge_window": "0s",
+        "receivers": {
+            "slack": {
+                "type": "slack",
+                "webhook_url": mock.url(),
+                "timeout": "1s",
+            }
+        }
+    }));
+    let runtime = spawn_runtime(cfg, dir.path());
+
+    let mut opts = settings(Duration::ZERO);
+    opts.receivers = vec!["slack".into()];
+    runtime
+        .tx
+        .send(event("192.0.2.10", "ssh.f.a", opts))
+        .await
+        .unwrap();
+
+    let requests = wait_for_requests(&mock, 1).await;
+    assert_eq!(requests.len(), 1);
+    assert!(requests[0].body["attachments"][0]["text"].is_string());
+
+    runtime.stop().await;
+}

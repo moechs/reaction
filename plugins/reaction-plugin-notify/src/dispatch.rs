@@ -22,7 +22,7 @@ const MIN_RETRY_DELAY: Duration = Duration::from_millis(10);
 
 #[derive(Clone)]
 pub struct DispatchHub {
-    senders: Arc<BTreeMap<String, mpsc::Sender<Delivery>>>,
+    senders: Arc<StdMutex<BTreeMap<String, mpsc::Sender<Delivery>>>>,
     in_flight: Arc<StdMutex<BTreeSet<String>>>,
 }
 
@@ -39,11 +39,20 @@ impl DispatchHub {
         }
         (
             Self {
-                senders: Arc::new(senders),
+                senders: Arc::new(StdMutex::new(senders)),
                 in_flight: Arc::new(StdMutex::new(BTreeSet::new())),
             },
             receivers_rx,
         )
+    }
+
+    /// Drop all queue senders so workers drain their queues to `None` and
+    /// exit. Called after the manager has flushed pending notifications.
+    pub fn close(&self) {
+        self.senders
+            .lock()
+            .expect("dispatch senders lock is not poisoned")
+            .clear();
     }
 
     pub fn is_in_flight(&self, id: &str) -> bool {
@@ -61,7 +70,12 @@ impl DispatchHub {
         if !in_flight.insert(delivery.id.clone()) {
             return;
         }
-        let Some(sender) = self.senders.get(&delivery.receiver) else {
+        let senders = self
+            .senders
+            .lock()
+            .expect("dispatch senders lock is not poisoned");
+        let Some(sender) = senders.get(&delivery.receiver) else {
+            drop(senders);
             in_flight.remove(&delivery.id);
             eprintln!("WARN notify: no queue for receiver {}", delivery.receiver);
             return;
@@ -135,15 +149,10 @@ async fn worker(
     shutdown: reaction_plugin::shutdown::ShutdownToken,
     client: Client,
 ) {
-    loop {
-        let delivery = tokio::select! {
-            biased;
-            _ = shutdown.wait() => break,
-            delivery = next_delivery(&queue) => match delivery {
-                Some(delivery) => delivery,
-                None => break,
-            },
-        };
+    // Drain the queue until the manager closes it after flushing pending
+    // notifications. Exiting on shutdown here would drop deliveries that the
+    // manager enqueues during its own shutdown handling.
+    while let Some(delivery) = next_delivery(&queue).await {
         process(&name, &receiver, delivery, &hub, &store, &shutdown, &client).await;
     }
 }

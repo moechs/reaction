@@ -7,6 +7,7 @@
 - Fix `hostfw` shutdown hanging while a list file settles, which could leave firewall rules behind; the watcher now exits reliably on stop.
 - Bound `file` follower buffering for unterminated long lines and drain rotated files to EOF instead of silently dropping buffered lines.
 - Fix `container` leaving timestamp prefixes in multi-line log chunks and assigning one line's time to all lines; each line is now parsed independently. Cursor state for containers removed by a snapshot is cleared so a recreated container does not inherit a stale position.
+- Fix `notify` merging events from different streams, losing pending notifications on shutdown, and sending invalid payload types to Slack and Alertmanager.
 
 ## v3.5.3
 

@@ -18,13 +18,26 @@ pub enum MergeScope {
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 pub struct MergeKey {
     pub scope: MergeScope,
+    /// The stream name for Stream scope; `None` for Global. Older persisted
+    /// entries predate this field and deserialize it as `None`.
+    #[serde(default)]
+    pub scope_value: Option<String>,
     pub values: Vec<(String, String)>,
 }
 
 impl MergeKey {
-    pub fn new(scope: MergeScope, values: BTreeMap<String, String>) -> Self {
+    pub fn new(
+        scope: MergeScope,
+        scope_value: Option<String>,
+        values: BTreeMap<String, String>,
+    ) -> Self {
         Self {
             scope,
+            scope_value: if scope == MergeScope::Stream {
+                scope_value
+            } else {
+                None
+            },
             values: values.into_iter().collect(),
         }
     }
@@ -34,20 +47,29 @@ impl MergeKey {
             MergeScope::Stream => "stream",
             MergeScope::Global => "global",
         };
-        let values = self
-            .values
-            .iter()
-            .map(|(name, value)| format!("{name}={value}"))
-            .collect::<Vec<_>>()
-            .join(",");
-        format!("{scope}|{values}")
+        // Length-prefix every field so distinct (scope, stream, values) tuples
+        // cannot collide through delimiter characters in pattern values.
+        let mut input = format!("v2|{scope}");
+        if let Some(stream) = &self.scope_value {
+            input.push_str(&format!("|{}:{}", stream.len(), stream));
+        }
+        for (name, value) in &self.values {
+            input.push_str(&format!(
+                "|{}:{}:{}:{}",
+                name.len(),
+                name,
+                value.len(),
+                value
+            ));
+        }
+        input
     }
 
     pub fn event_id(&self, first_seen: &DateTime<Utc>) -> String {
         format!(
             "{:016x}",
             fnv1a64(&format!(
-                "{}|{}",
+                "v2|{}|{}",
                 self.canonical(),
                 first_seen.timestamp_millis()
             ))
@@ -223,12 +245,47 @@ impl RenderContext {
 mod tests {
     use super::*;
 
+    #[test]
+    fn stream_scope_keys_differ_across_streams() {
+        let values = BTreeMap::from([("ip".into(), "192.0.2.10".into())]);
+        let ssh = MergeKey::new(MergeScope::Stream, Some("ssh".into()), values.clone());
+        let nginx = MergeKey::new(MergeScope::Stream, Some("nginx".into()), values);
+
+        assert_ne!(ssh.canonical(), nginx.canonical());
+    }
+
+    #[test]
+    fn global_scope_keys_ignore_stream() {
+        let values = BTreeMap::from([("ip".into(), "192.0.2.10".into())]);
+        let a = MergeKey::new(MergeScope::Global, Some("ssh".into()), values.clone());
+        let b = MergeKey::new(MergeScope::Global, Some("nginx".into()), values);
+
+        assert_eq!(a.canonical(), b.canonical());
+        assert_eq!(a.scope_value, None);
+    }
+
+    #[test]
+    fn canonical_values_with_delimiters_do_not_collide() {
+        let a = MergeKey::new(
+            MergeScope::Global,
+            None,
+            BTreeMap::from([("a".into(), "1".into()), ("b".into(), "2".into())]),
+        );
+        let b = MergeKey::new(
+            MergeScope::Global,
+            None,
+            BTreeMap::from([("a".into(), "1,b=2".into())]),
+        );
+
+        assert_ne!(a.canonical(), b.canonical());
+    }
+
     fn ctx() -> RenderContext {
         let mut values = BTreeMap::new();
         values.insert("ip".into(), "192.0.2.10".into());
         let now = Utc::now();
         RenderContext::new(RenderInput {
-            key: MergeKey::new(MergeScope::Stream, values.clone()),
+            key: MergeKey::new(MergeScope::Stream, Some("ssh".into()), values.clone()),
             values,
             stream: "ssh".into(),
             filter: "failedlogin".into(),

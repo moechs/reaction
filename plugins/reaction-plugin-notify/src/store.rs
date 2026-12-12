@@ -127,7 +127,16 @@ impl Store {
             Ok(content) => match serde_json::from_str::<Vec<PendingEntry>>(&content) {
                 Ok(entries) => entries
                     .into_iter()
-                    .map(|entry| (entry.key.clone(), entry))
+                    .map(|mut entry| {
+                        // Entries written before stream-scoped keys existed
+                        // carry no stream component; restore it from the entry
+                        // so new events still merge into them.
+                        if entry.key.scope == MergeScope::Stream && entry.key.scope_value.is_none()
+                        {
+                            entry.key.scope_value = Some(entry.stream.clone());
+                        }
+                        (entry.key.clone(), entry)
+                    })
                     .collect(),
                 Err(err) => {
                     eprintln!("ERROR notify: pending.json is unreadable: {err}");
@@ -603,7 +612,7 @@ mod tests {
         let values = BTreeMap::from([("ip".into(), key.into())]);
         let source = event_source("ssh", "f", "a");
         PendingEntry {
-            key: MergeKey::new(MergeScope::Stream, values.clone()),
+            key: MergeKey::new(MergeScope::Stream, Some("ssh".into()), values.clone()),
             values,
             stream: "ssh".into(),
             filter: "f".into(),
@@ -650,6 +659,34 @@ mod tests {
         let store = open(dir.path());
         assert_eq!(store.pending().len(), 1);
         assert_eq!(store.pending()[&entry.key].values["ip"], "192.0.2.1");
+    }
+
+    #[test]
+    fn legacy_pending_entries_keep_their_stream_scope() {
+        let dir = tempdir().expect("tempdir");
+        let entry = entry("192.0.2.1");
+        let mut legacy = serde_json::to_value([&entry]).expect("serialize");
+        legacy[0]["key"]
+            .as_object_mut()
+            .expect("key is an object")
+            .remove("scope_value");
+        fs::write(
+            dir.path().join("pending.json"),
+            serde_json::to_vec(&legacy).expect("json"),
+        )
+        .expect("write pending");
+
+        let store = open(dir.path());
+        let expected = MergeKey::new(
+            MergeScope::Stream,
+            Some("ssh".into()),
+            BTreeMap::from([("ip".into(), "192.0.2.1".into())]),
+        );
+        assert_eq!(store.pending().len(), 1);
+        assert!(
+            store.pending().contains_key(&expected),
+            "an entry without a stored scope value must be looked up by its stream"
+        );
     }
 
     #[test]

@@ -72,7 +72,11 @@ impl Manager {
             tokio::select! {
                 biased;
                 _ = self.shutdown.wait() => {
+                    // Flush every pending notification into the dispatch queues
+                    // before closing them, so workers can drain and deliver
+                    // everything that was already ingested.
                     self.flush_all().await;
+                    self.hub.close();
                     break;
                 }
                 _ = tick.tick() => {
@@ -118,7 +122,11 @@ impl Manager {
                 }
             }
         }
-        let key = MergeKey::new(event.settings.merge_scope, selected);
+        let scope_value = match event.settings.merge_scope {
+            crate::event::MergeScope::Stream => Some(event.stream.clone()),
+            crate::event::MergeScope::Global => None,
+        };
+        let key = MergeKey::new(event.settings.merge_scope, scope_value, selected);
         let mut store = self.store.lock().await;
 
         if store.contains_event_key(&event.event_key) {

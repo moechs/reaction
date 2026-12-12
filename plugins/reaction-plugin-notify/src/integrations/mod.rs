@@ -164,3 +164,19 @@ pub fn response_code(response: &serde_json::Value, field: &str) -> Option<i64> {
         _ => None,
     }
 }
+
+/// Render a notification value as a plain string for APIs whose fields must
+/// be strings (e.g. Slack attachment text, Alertmanager annotations). Arrays
+/// such as `sources` are joined; numbers and strings use their natural form.
+pub(crate) fn display_value(value: &serde_json::Value) -> String {
+    match value {
+        serde_json::Value::String(text) => text.clone(),
+        serde_json::Value::Array(items) => items
+            .iter()
+            .map(display_value)
+            .collect::<Vec<_>>()
+            .join(", "),
+        serde_json::Value::Null => String::new(),
+        other => other.to_string(),
+    }
+}

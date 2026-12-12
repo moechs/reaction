@@ -1,7 +1,7 @@
 use reqwest::Client;
 use serde_json::{Map, Value, json};
 
-use super::{NotifyError, request_json};
+use super::{NotifyError, display_value, request_json};
 use crate::{config::Common, store::Delivery};
 
 pub async fn send(
@@ -18,17 +18,26 @@ pub async fn send(
         }
     }
     labels.insert("source".into(), json!("reaction"));
-    labels.insert("stream".into(), notification["stream"].clone());
-    labels.insert("filter".into(), notification["filter"].clone());
-    labels.insert("action".into(), notification["action"].clone());
+    labels.insert(
+        "stream".into(),
+        json!(display_value(&notification["stream"])),
+    );
+    labels.insert(
+        "filter".into(),
+        json!(display_value(&notification["filter"])),
+    );
+    labels.insert(
+        "action".into(),
+        json!(display_value(&notification["action"])),
+    );
 
     let body = json!([{
         "labels": labels,
         "annotations": {
             "summary": delivery.title,
             "message": delivery.message,
-            "sources": notification["sources"],
-            "count": notification["count"],
+            "sources": display_value(&notification["sources"]),
+            "count": display_value(&notification["count"]),
         },
         "startsAt": notification["first_seen"],
         "endsAt": "0001-01-01T00:00:00Z",
@@ -90,7 +99,7 @@ mod tests {
         let now = Utc::now();
         let values = BTreeMap::from([("ip".into(), "192.0.2.10".into())]);
         let ctx = RenderContext::new(RenderInput {
-            key: MergeKey::new(MergeScope::Stream, values.clone()),
+            key: MergeKey::new(MergeScope::Stream, Some("ssh".into()), values.clone()),
             values,
             stream: "ssh".into(),
             filter: "f".into(),
