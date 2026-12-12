@@ -1,6 +1,6 @@
 ## Changelog
 
-## Unreleased
+## v3.5.4
 
 - Optimize release binaries with fat LTO, one codegen unit and symbol stripping, reducing shipped image and package size by about 50-70% without changing runtime behavior.
 - Fix `cluster` dropping messages split across QUIC reads: incomplete frames are now kept and reassembled instead of closing the connection. Simultaneous startup no longer loses lines: only the node with the lower public key dials first, so the duplicate connection that carried them is no longer created.
