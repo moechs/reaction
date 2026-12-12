@@ -10,6 +10,7 @@
 - Fix `notify` merging events from different streams, losing pending notifications on shutdown, and sending invalid payload types to Slack and Alertmanager.
 - Fix `httpban` panicking on `downstream_count: 0`; the value is now rejected at config load.
 - Bound `ipset`'s iptables lock wait to 10 seconds so a held xtables lock cannot block the manager or shutdown indefinitely.
+- Fix shared plugin templates leaving repeated placeholders unexpanded, optional duration config swallowing type errors, and misleading merge error messages.
 
 ## v3.5.3
 

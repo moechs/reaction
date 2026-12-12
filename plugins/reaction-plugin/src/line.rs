@@ -78,27 +78,26 @@ impl PatternLine {
                     .into_iter()
                     .flat_map(|item| match &item {
                         SendItem::Index(_) => vec![item],
-                        SendItem::Str(str) => match str.find(&enclosed_pattern) {
-                            Some(i) => {
-                                let pattern_index = patterns.len();
-                                let mut ret = vec![];
-
-                                let (left, mid) = str.split_at(i);
-                                if !left.is_empty() {
-                                    ret.push(SendItem::Str(left.into()))
-                                }
-
-                                ret.push(SendItem::Index(pattern_index));
-
-                                if mid.len() > enclosed_pattern.len() {
-                                    let (_, right) = mid.split_at(enclosed_pattern.len());
-                                    ret.push(SendItem::Str(right.into()))
-                                }
-
-                                ret
+                        SendItem::Str(str) => {
+                            let pattern_index = patterns.len();
+                            let mut parts = str.split(&enclosed_pattern);
+                            let first = parts.next().unwrap_or("");
+                            if first.len() == str.len() {
+                                // Placeholder absent: keep the item unchanged.
+                                return vec![item];
                             }
-                            None => vec![item],
-                        },
+                            let mut ret = vec![];
+                            if !first.is_empty() {
+                                ret.push(SendItem::Str(first.into()));
+                            }
+                            for part in parts {
+                                ret.push(SendItem::Index(pattern_index));
+                                if !part.is_empty() {
+                                    ret.push(SendItem::Str(part.into()));
+                                }
+                            }
+                            ret
+                        }
                     })
                     .collect();
                 Self::_from(patterns, acc)
@@ -233,5 +232,14 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn repeated_placeholders_are_all_replaced() {
+        let pattern_line = PatternLine::new("<ip> and again <ip>".into(), vec!["ip".into()]);
+        assert_eq!(
+            pattern_line.line(vec!["1.2.3.4".into()]),
+            "1.2.3.4 and again 1.2.3.4"
+        );
     }
 }

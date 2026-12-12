@@ -93,10 +93,9 @@ pub fn deser_opt_duration<'de, D>(deserializer: D) -> Result<Option<Duration>, D
 where
     D: Deserializer<'de>,
 {
-    if let Ok(s) = String::deserialize(deserializer) {
-        Ok(Some(parse_duration(&s).map_err(de::Error::custom)?))
-    } else {
-        Ok(None)
+    match Option::<String>::deserialize(deserializer)? {
+        Some(s) => Ok(Some(parse_duration(&s).map_err(de::Error::custom)?)),
+        None => Ok(None),
     }
 }
 
@@ -200,5 +199,16 @@ mod tests {
         let parsed = serde_json::from_str::<A>(json).expect("deser works");
         assert_eq!(None, parsed.d);
         assert_eq!(json, serde_json::to_string(&parsed).expect("ser works"))
+    }
+
+    #[test]
+    fn option_duration_rejects_non_string_non_null() {
+        #[derive(Debug, Deserialize)]
+        struct A {
+            #[serde(deserialize_with = "deser_opt_duration")]
+            d: Option<Duration>,
+        }
+        assert!(serde_json::from_str::<A>(r#"{"d":5}"#).is_err());
+        assert_eq!(serde_json::from_str::<A>(r#"{"d":null}"#).unwrap().d, None);
     }
 }

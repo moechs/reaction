@@ -7,10 +7,10 @@ impl Value {
         self._merge(other).map_err(|(key, val1, val2)|
             format!(
                 "Cannot merge keys {key} `{}` and `{}`: types {} and {} are not mergeable. Only 2 objects, 2 arrays, or an array with *anything* can be merged together.",
+                Into::<serde_json::Value>::into(val1.clone()),
+                Into::<serde_json::Value>::into(val2.clone()),
                 val1.value_type(),
-                val2.value_type(),
-                Into::<serde_json::Value>::into(val1),
-                Into::<serde_json::Value>::into(val2)
+                val2.value_type()
             )
         )
     }
@@ -198,5 +198,15 @@ mod tests {
         );
 
         assert!(obj_a.clone().merge(obj_bbis).is_err());
+    }
+
+    #[test]
+    fn merge_error_reports_values_and_types_in_order() {
+        let err = match Value::Bool(true).merge(Value::Integer(2)) {
+            Ok(_) => panic!("merge should fail"),
+            Err(err) => err,
+        };
+        assert!(err.contains("`true` and `2`"), "{err}");
+        assert!(err.contains("types bool and integer"), "{err}");
     }
 }
