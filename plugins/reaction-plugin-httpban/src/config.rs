@@ -314,6 +314,9 @@ impl ActionOptions {
 
 impl MainOptions {
     pub fn setup(self, ipsets: &IpSets) -> Result<ComputedMainOptions, String> {
+        if self.downstream_count == 0 {
+            return Err("downstream_count must be at least 1".into());
+        }
         let upstreams = self
             .upstreams
             .into_iter()
@@ -499,10 +502,10 @@ pub mod tests {
     use tempfile::NamedTempFile;
 
     use crate::{
-        action::IpSet,
+        action::{IpSet, IpSets},
         config::{
             AddDel, ComputedAction, ComputedCaseOptions, ComputedLocation, ComputedMainOptions,
-            ComputedUpstream, StaticResponse, load_config,
+            ComputedUpstream, MainOptions, StaticResponse, load_config,
         },
     };
 
@@ -879,5 +882,19 @@ pub mod tests {
         ];
 
         assert_eq!(computed_actions, target_actions);
+    }
+
+    #[test]
+    fn setup_rejects_zero_downstream_count() {
+        let options: MainOptions = serde_json::from_value(json!({
+            "socket": {"path": "./test.sock", "mode": "600"},
+            "downstream_count": 0,
+            "upstreams": {},
+            "locations": {},
+        }))
+        .unwrap();
+
+        let err = options.setup(&IpSets::default()).unwrap_err();
+        assert!(err.contains("downstream_count must be at least 1"), "{err}");
     }
 }

@@ -46,14 +46,17 @@ impl<'a> RequestSummary<'a> {
                 ips.extend(header_str.split(','))
             }
 
-            if ips.len() < downstream_count {
+            // downstream_count is validated as >= 1 at config load; treat 0
+            // as 1 here too so a direct call can never underflow the index.
+            let downstream = downstream_count.max(1);
+            if ips.len() < downstream {
                 return Err(new_bad_setup(format!(
                     "X-Forwarded-For is {} IPs long, but the configured downstream_count is at {downstream_count}. Some downstream proxy should set the header but did'nt do it.",
                     ips.len()
                 )).into());
             }
 
-            let ip_str = ips[ips.len() - downstream_count].trim();
+            let ip_str = ips[ips.len() - downstream].trim();
 
             IpAddr::from_str(ip_str).map_err(|err| {
                 new_bad_setup(format!("Invalid 'X-Forwarded-For' header IP: {err}"))
@@ -195,5 +198,29 @@ fn test_from_request() {
                 .0
         )
         .is_err()
+    );
+
+    assert_eq!(
+        // A zero downstream_count must not underflow the IP index; it selects
+        // the right-most address, as a count of one does.
+        RequestSummary::from_request(
+            0,
+            &Builder::new()
+                .method("GET")
+                .uri("exemple.fr")
+                .version(Version::HTTP_2)
+                .header("Host", "exemple.fr")
+                .header("X-Forwarded-For", "203.0.113.12")
+                .body(())
+                .unwrap()
+                .into_parts()
+                .0
+        )
+        .unwrap(),
+        RequestSummary {
+            host: "exemple.fr",
+            path: "/",
+            ip: "203.0.113.12".parse().unwrap()
+        }
     );
 }

@@ -77,7 +77,7 @@ streams:
 | --- | --- | --- |
 | `socket.path` | required | Unix socket path on which Pingora listens; an absolute path is recommended. |
 | `socket.mode` | required | Octal socket mode as a string, `600` to `777`. |
-| `downstream_count` | required | Number of trusted downstream proxies. The last `downstream_count` entries are removed from `X-Forwarded-For`, and the last remaining entry is used as the client IP. |
+| `downstream_count` | required | Number of trusted downstream proxies, at least `1`. The last `downstream_count` entries are removed from `X-Forwarded-For`, and the last remaining entry is used as the client IP. |
 | `graceful_shutdown_seconds` | `3` | Graceful shutdown timeout. |
 | `upstreams` | required | Named upstreams. Each `host` must be `IP:PORT`, including bracketed IPv6 such as `[::1]:8080`, or `unix:PATH` such as `unix:/run/tarpit/tarpit.sock`. An empty object is valid when every response is static. |
 | `locations` | required | Host and host/path routing rules. |
