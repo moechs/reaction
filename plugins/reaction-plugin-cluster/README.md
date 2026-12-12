@@ -14,7 +14,7 @@ Each stream is standalone (`StreamImpl { standalone: true }`) and its senders st
 
 Each node has one iroh secret key per cluster stream; see [Keys and bootstrap](#keys-and-bootstrap). A stream's `nodes` list may include every cluster node, including this node: entries matching the local public key are ignored, so all nodes can share the same configuration. Peers are identified by base64url-encoded 32-byte public keys; `addresses` are optional direct `SocketAddr` hints. Relays are disabled, so peers normally need to be directly reachable on `listen_port` (UDP).
 
-Transport is QUIC with ALPN `reaction_cluster_1` and wire protocol version `1`. Each line is framed as `u64 seconds + u32 nanoseconds + u32 length + UTF-8 bytes`; the maximum line size is 64 KiB. One connection manager runs per peer. Outbound connections retry with jittered exponential backoff (start 500 ms, factor 1.5, capped at 1 h; 0–20% jitter). Inbound connections are accepted only from public keys listed in the stream configuration. When both sides connect at once, the larger connection id wins.
+Transport is QUIC with ALPN `reaction_cluster_1` and wire protocol version `1`. Each line is framed as `u64 seconds + u32 nanoseconds + u32 length + UTF-8 bytes`; the maximum line size is 64 KiB. One connection manager runs per peer. Outbound connections retry with jittered exponential backoff (start 500 ms, factor 1.5, capped at 1 h; 0–20% jitter). Inbound connections are accepted only from public keys listed in the stream configuration. Only the node with the lower public key dials immediately; the other waits for the incoming connection and dials after a 10 s fallback delay, so simultaneous startup does not create two connections. If both sides still connect at once, the larger connection id wins.
 
 An action sends its rendered line to every peer and, when `self: true`, also to the local node's own cluster stream. While a peer is unreachable, messages are queued in treedb (`message_queue_<local_id>_<remote_id>`) and sent oldest first after reconnection. Queued messages older than `message_timeout` are dropped. The queue is keyed by the message timestamp, so two messages with exactly the same timestamp for the same peer overwrite one another.
 
@@ -125,7 +125,7 @@ cargo build --locked --release -p reaction-plugin-cluster
 
 - Received peer addresses are not persisted. If a peer reconnects from an address not present in its configured `addresses`, the address must be updated in the configuration.
 - Incoming connection validation is handled inline; slow or invalid handshake attempts are not rate-limited.
-- The `n_nodes_simultaneous_startup` test is ignored because an upstream QUIC race can drop the first message when three or more nodes start simultaneously. Two-node simultaneous startup is covered by an active test.
+- The `n_nodes_simultaneous_startup` test is ignored because it binds a fixed block of 15 ports (2055–2186) that can collide with local services. Two-node simultaneous startup is covered by an active test.
 - There is no delivery acknowledgement or receiver-side deduplication. Offline peers receive queued messages only until `message_timeout` expires.
 
 ## Testing

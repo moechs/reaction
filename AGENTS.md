@@ -50,7 +50,7 @@ Repository features:
 
 - Config files use `.yml`, `.yaml`, `.json` or `.jsonnet`. Inside a config directory, top-level files with those extensions are loaded in filename order; files starting with `.` or `_` are ignored, and permission checks apply to directories and files.
 - Keep builds reproducible with `--locked`.
-- `n_nodes_simultaneous_startup` is ignored because of an upstream QUIC connection race.
+- `n_nodes_simultaneous_startup` is ignored because it binds a fixed block of 15 ports that can collide with local services.
 - Inherited configuration and CLI documentation lives upstream; this file documents only repository-specific contracts.
 - `README.md` presents this fork first. Preserve upstream attribution, the AGPL license and the upstream copyright statement; upstream background and community material may be condensed or moved to a clearly marked section, but must not be presented as this fork's own or used to direct users to upstream downloads.
 

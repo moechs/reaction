@@ -386,6 +386,90 @@ async fn n_nodes_simultaneous_startup() {
     }
 }
 
+#[tokio::test]
+async fn large_message_across_established_connection_is_delivered() {
+    let _lock = TEST_MUTEX.lock();
+    let nodes = &POOL[0..2];
+
+    let dir_a = TempDir::new().unwrap();
+    set_current_dir(&dir_a).unwrap();
+    let mut plugin_a = Plugin::default();
+    let (stream_a, action_a) = stream_action("a", 0, nodes).await;
+    let (_, mut actions_a) = plugin_a
+        .load_config(vec![stream_a], vec![action_a], vec![])
+        .await
+        .unwrap();
+    plugin_a.start().await.unwrap();
+    let action_a = actions_a.remove(0);
+
+    let dir_b = TempDir::new().unwrap();
+    set_current_dir(&dir_b).unwrap();
+    let mut plugin_b = Plugin::default();
+    let (stream_b, _) = stream_action("b", 1, nodes).await;
+    let (mut streams_b, _) = plugin_b
+        .load_config(vec![stream_b], vec![], vec![])
+        .await
+        .unwrap();
+    plugin_b.start().await.unwrap();
+    let mut stream_b = streams_b.remove(0);
+
+    // Establish the QUIC connection with a small message first. Retries are
+    // needed because the initial simultaneous connection race can drop it.
+    let small = "established";
+    for _ in 0..10 {
+        action_a
+            .tx
+            .send(Exec {
+                match_: vec![small.into()],
+                time: now().into(),
+            })
+            .await
+            .unwrap();
+        match timeout(Duration::from_millis(500), stream_b.stream.recv()).await {
+            Ok(Ok(Some((line, _)))) if line == format!("from a: {small}") => break,
+            _ => {}
+        }
+    }
+
+    // A 32 KiB line is fragmented across several QUIC reads; all fragments
+    // must be reassembled into a single delivered line without reconnecting.
+    let large = "x".repeat(32 * 1024);
+    let time = now().into();
+    action_a
+        .tx
+        .send(Exec {
+            match_: vec![large.clone()],
+            time,
+        })
+        .await
+        .unwrap();
+
+    let expected = Some((format!("from a: {large}"), time));
+    let mut received = None;
+    // Skip any leftover "established" messages queued by the retry loop above.
+    let result = timeout(Duration::from_millis(5000), async {
+        loop {
+            match stream_b.stream.recv().await {
+                Ok(line) if line == expected => {
+                    received = Some(line);
+                    break;
+                }
+                Ok(_) => {}
+                Err(_) => break,
+            }
+        }
+    })
+    .await;
+    assert!(
+        result.is_ok(),
+        "large message must be delivered across the established connection"
+    );
+    assert_eq!(received.as_ref(), Some(&expected));
+
+    plugin_a.close().await.unwrap();
+    plugin_b.close().await.unwrap();
+}
+
 // TODO test:
 // with inexisting nodes
 // different startup times
