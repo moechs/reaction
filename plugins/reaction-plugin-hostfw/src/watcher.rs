@@ -207,6 +207,12 @@ fn spawn_watcher_inner(
         let mut last_poll_signature = baseline;
 
         loop {
+            // A stop signalled inside wait_until_stable/sleep_checked may have
+            // already consumed the watch version. Check the current value first
+            // so the watcher still exits even though changed() won't fire again.
+            if *stop.borrow() {
+                break;
+            }
             let deadline = pending
                 .deadline()
                 .unwrap_or_else(|| Instant::now() + Duration::from_secs(3600));
@@ -248,6 +254,8 @@ fn spawn_watcher_inner(
                         eprintln!(
                             "WARN hostfw: set {logical_name}: list file did not stabilize; keeping last-known-good"
                         );
+                        // A stop signalled while settling is caught by the
+                        // loop-top check above; otherwise keep watching.
                         continue;
                     };
 
@@ -290,6 +298,11 @@ async fn wait_until_stable(
 }
 
 async fn sleep_checked(duration: Duration, stop: &mut watch::Receiver<bool>) -> bool {
+    // Check before waiting: a prior changed() poll may have marked the current
+    // version as seen, so changed() would block even though stop is already set.
+    if *stop.borrow() {
+        return false;
+    }
     tokio::select! {
         _ = stop.changed() => false,
         _ = tokio::time::sleep(duration) => !*stop.borrow(),

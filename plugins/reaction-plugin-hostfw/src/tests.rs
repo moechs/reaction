@@ -1765,3 +1765,125 @@ async fn watcher_reloads_after_rename_into_the_target_path() {
     handle.await.unwrap();
     fs::remove_dir_all(&dir).unwrap();
 }
+
+#[tokio::test]
+async fn watcher_exits_when_stop_arrives_during_stability_wait() {
+    use std::{
+        fs,
+        time::{SystemTime, UNIX_EPOCH},
+    };
+    use tokio::sync::{mpsc as tokio_mpsc, watch};
+
+    use crate::{config::WatchOptions, watcher::spawn_watcher};
+
+    let dir = std::env::temp_dir().join(format!(
+        "reaction-hostfw-watch-stop-{}-{}",
+        std::process::id(),
+        SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    fs::create_dir_all(&dir).unwrap();
+    let target = dir.join("lan.list");
+    fs::write(&target, "192.0.2.1\n").unwrap();
+    let options = WatchOptions {
+        debounce: Duration::from_millis(10),
+        // Long enough that a stop sent after the change is consumed inside
+        // wait_until_stable's settle sleep, before the signature is confirmed.
+        settle_delay: Duration::from_millis(300),
+        poll_interval: Duration::from_secs(1),
+        retry_delay: Duration::from_millis(10),
+        wait_for_file: false,
+    };
+    let (control_tx, _control_rx) = tokio_mpsc::channel(4);
+    let (stop_tx, stop_rx) = watch::channel(false);
+    let handle = spawn_watcher(
+        "lan".to_owned(),
+        target.clone(),
+        options,
+        None,
+        control_tx,
+        stop_rx,
+    )
+    .unwrap()
+    .unwrap();
+
+    // Trigger a change so the watcher enters wait_until_stable.
+    let staged = dir.join("lan.list.tmp");
+    fs::write(&staged, "192.0.2.2\n").unwrap();
+    fs::rename(&staged, &target).unwrap();
+
+    // Stop while the watcher is likely inside the settle sleep.
+    tokio::time::sleep(Duration::from_millis(40)).await;
+    stop_tx.send(true).unwrap();
+
+    let result = tokio::time::timeout(Duration::from_millis(500), handle).await;
+    assert!(
+        result.is_ok(),
+        "watcher must exit after stop during stability wait"
+    );
+    result.unwrap().unwrap();
+    fs::remove_dir_all(&dir).unwrap();
+}
+
+#[tokio::test]
+async fn watcher_keeps_running_when_list_file_disappears() {
+    use std::{
+        fs,
+        time::{SystemTime, UNIX_EPOCH},
+    };
+    use tokio::sync::{mpsc as tokio_mpsc, watch};
+
+    use crate::{config::WatchOptions, watcher::spawn_watcher};
+
+    let dir = std::env::temp_dir().join(format!(
+        "reaction-hostfw-watch-gone-{}-{}",
+        std::process::id(),
+        SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    fs::create_dir_all(&dir).unwrap();
+    let target = dir.join("lan.list");
+    fs::write(&target, "192.0.2.1\n").unwrap();
+    let options = WatchOptions {
+        debounce: Duration::from_millis(10),
+        settle_delay: Duration::from_millis(10),
+        poll_interval: Duration::from_millis(20),
+        retry_delay: Duration::from_millis(10),
+        wait_for_file: true,
+    };
+    let (control_tx, mut control_rx) = tokio_mpsc::channel(4);
+    let (stop_tx, stop_rx) = watch::channel(false);
+    let handle = spawn_watcher(
+        "lan".to_owned(),
+        target.clone(),
+        options,
+        None,
+        control_tx,
+        stop_rx,
+    )
+    .unwrap()
+    .unwrap();
+
+    // Remove the file so wait_until_stable sees no signature.
+    fs::remove_file(&target).unwrap();
+    tokio::time::sleep(Duration::from_millis(100)).await;
+
+    // The watcher must stay alive and reload once the file is restored.
+    fs::write(&target, "192.0.2.2\n").unwrap();
+    let message = tokio::time::timeout(Duration::from_secs(2), control_rx.recv())
+        .await
+        .expect("watcher must keep watching after the file disappeared")
+        .unwrap();
+    assert!(matches!(
+        message,
+        ControlMessage::Reload { logical_name, .. } if logical_name == "lan"
+    ));
+
+    stop_tx.send(true).unwrap();
+    let _ = tokio::time::timeout(Duration::from_millis(500), handle).await;
+    fs::remove_dir_all(&dir).unwrap();
+}
