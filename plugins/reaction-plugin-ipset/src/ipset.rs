@@ -6,6 +6,27 @@ use ipset::{
 };
 use tokio::sync::{mpsc, oneshot};
 
+/// iptables/ip6tables lock wait, in seconds. Bare `-w` waits indefinitely.
+const IPTABLES_LOCK_WAIT: &str = "-w10";
+
+fn iptables_rule_args(insert: bool, chain: &str, set: &str, target: &str) -> Vec<String> {
+    [
+        IPTABLES_LOCK_WAIT,
+        if insert { "-I" } else { "-D" },
+        chain,
+        "-m",
+        "set",
+        "--match-set",
+        set,
+        "src",
+        "-j",
+        target,
+    ]
+    .into_iter()
+    .map(str::to_owned)
+    .collect()
+}
+
 #[derive(PartialEq, Eq, PartialOrd, Ord, Copy, Clone)]
 pub enum Version {
     IPv4,
@@ -212,18 +233,7 @@ impl IPsetManager {
         };
 
         let mut child = Command::new(command)
-            .args([
-                "-w",
-                if insert { "-I" } else { "-D" },
-                &chain,
-                "-m",
-                "set",
-                "--match-set",
-                &set,
-                "src",
-                "-j",
-                &target,
-            ])
+            .args(iptables_rule_args(insert, &chain, &set, &target))
             .spawn()
             .map_err(|err| format!("Could not {verb} ipset {set} {from} chain {chain}: Could not execute {command}: {err}"))?;
 
@@ -241,5 +251,20 @@ impl IPsetManager {
                     .unwrap_or_else(|| "<unknown>".to_string())
             ))
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::iptables_rule_args;
+
+    #[test]
+    fn iptables_wait_is_bounded() {
+        let args = iptables_rule_args(true, "INPUT", "bans", "DROP");
+
+        let wait = &args[0];
+        assert_eq!(&wait[..2], "-w");
+        assert!(!wait[2..].is_empty(), "bare -w waits forever: {wait}");
+        assert!(wait[2..].chars().all(|c| c.is_ascii_digit()), "{wait}");
     }
 }
