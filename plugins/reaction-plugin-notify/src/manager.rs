@@ -1,5 +1,5 @@
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet},
     sync::Arc,
     time::{Duration, Instant},
 };
@@ -21,6 +21,7 @@ const TICK_INTERVAL: Duration = Duration::from_millis(500);
 
 #[derive(Debug)]
 pub struct IngestEvent {
+    pub event_key: String,
     pub values: BTreeMap<String, String>,
     pub source: String,
     pub stream: String,
@@ -75,6 +76,11 @@ impl Manager {
                     break;
                 }
                 _ = tick.tick() => {
+                    {
+                        let mut store = self.store.lock().await;
+                        store.prune_expired();
+                    }
+                    self.save_pending().await;
                     self.dispatch_due().await;
                     self.retry_pending_deliveries().await;
                     self.save_pending().await;
@@ -115,7 +121,20 @@ impl Manager {
         let key = MergeKey::new(event.settings.merge_scope, selected);
         let mut store = self.store.lock().await;
 
-        if let Some(entry) = store.pending_mut().get_mut(&key) {
+        if store.contains_event_key(&event.event_key) {
+            eprintln!(
+                "DEBUG notify: suppressing replayed event {} from {}",
+                event.event_key, event.source
+            );
+            return;
+        }
+
+        if store.pending().contains_key(&key) {
+            store.add_pending_event_key(&key, event.event_key.clone());
+            let entry = store
+                .pending_mut()
+                .get_mut(&key)
+                .expect("pending entry was checked");
             entry.count = entry.count.saturating_add(1);
             entry.last_seen = entry.last_seen.max(event.received_at);
             entry.merge_window = entry.merge_window.min(event.settings.merge_window);
@@ -138,26 +157,24 @@ impl Manager {
             let mut receivers = event.settings.receivers;
             receivers.sort();
             receivers.dedup();
-            store.pending_mut().insert(
-                key.clone(),
-                PendingEntry {
-                    key,
-                    values: event.values,
-                    stream: event.stream,
-                    filter: event.filter,
-                    action: event.action,
-                    sources: vec![event.source],
-                    count: 1,
-                    first_seen: event.received_at,
-                    last_seen: event.received_at,
-                    trigger_time: event.trigger_time,
-                    merge_window: event.settings.merge_window,
-                    receivers,
-                    title: event.settings.title,
-                    message: event.settings.message,
-                    merge_scope: event.settings.merge_scope,
-                },
-            );
+            store.insert_pending(PendingEntry {
+                key,
+                values: event.values,
+                stream: event.stream,
+                filter: event.filter,
+                action: event.action,
+                sources: vec![event.source],
+                count: 1,
+                first_seen: event.received_at,
+                last_seen: event.received_at,
+                trigger_time: event.trigger_time,
+                merge_window: event.settings.merge_window,
+                receivers,
+                title: event.settings.title,
+                message: event.settings.message,
+                merge_scope: event.settings.merge_scope,
+                event_keys: BTreeSet::from([event.event_key]),
+            });
         }
         drop(store);
         self.dirty = true;
@@ -176,7 +193,7 @@ impl Manager {
         for key in due {
             let entry = {
                 let mut store = self.store.lock().await;
-                store.pending_mut().remove(&key)
+                store.take_pending(&key)
             };
             if let Some(entry) = entry {
                 self.emit(entry).await;
@@ -188,9 +205,10 @@ impl Manager {
     async fn flush_all(&mut self) {
         let entries: Vec<PendingEntry> = {
             let mut store = self.store.lock().await;
-            let entries = store.pending().values().cloned().collect();
-            store.pending_mut().clear();
-            entries
+            let keys: Vec<MergeKey> = store.pending().keys().cloned().collect();
+            keys.iter()
+                .filter_map(|key| store.take_pending(key))
+                .collect()
         };
         for entry in entries {
             self.emit(entry).await;
@@ -243,13 +261,21 @@ impl Manager {
                 title,
                 message,
                 attempts: 0,
+                event_keys: entry.event_keys.clone(),
             };
 
-            if let Err(err) = self.store.lock().await.add_delivery(delivery.clone()) {
-                eprintln!("ERROR notify: could not persist delivery: {err}");
-                continue;
+            match self.store.lock().await.add_delivery(delivery.clone()) {
+                Ok(true) => self.hub.enqueue(delivery),
+                Ok(false) => {
+                    eprintln!(
+                        "DEBUG notify: delivery {} was already recorded",
+                        delivery.id
+                    );
+                }
+                Err(err) => {
+                    eprintln!("ERROR notify: could not persist delivery: {err}");
+                }
             }
-            self.hub.enqueue(delivery);
         }
 
         eprintln!("INFO notify: emitted event {}", context.event_id);

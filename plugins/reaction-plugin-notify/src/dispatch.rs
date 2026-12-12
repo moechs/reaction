@@ -164,6 +164,7 @@ async fn process(
 ) {
     let common: Common = receiver.common().clone();
     let id = delivery.id.clone();
+    let event_keys = delivery.event_keys.clone();
 
     loop {
         let attempts = delivery.attempts.saturating_add(1);
@@ -174,7 +175,7 @@ async fn process(
 
         match integrations::send(receiver, &delivery, client).await {
             Ok(()) => {
-                if let Err(err) = store.lock().await.mark_done(&id) {
+                if let Err(err) = store.lock().await.mark_done(&id, &event_keys) {
                     eprintln!("ERROR notify: could not mark delivery done: {err}");
                 }
                 break;
@@ -186,7 +187,7 @@ async fn process(
                     err.message
                 );
                 if !err.transient || (common.retry != 0 && attempts > common.retry) {
-                    if let Err(err) = store.lock().await.mark_failed(&id) {
+                    if let Err(err) = store.lock().await.mark_failed(&id, &event_keys) {
                         eprintln!("ERROR notify: could not mark delivery failed: {err}");
                     }
                     break;

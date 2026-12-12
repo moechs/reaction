@@ -17,6 +17,7 @@ const DEFAULT_TIMEOUT: Duration = Duration::from_secs(5);
 const DEFAULT_RETRY_DELAY: Duration = Duration::from_secs(5);
 const DEFAULT_MAX_RETRY_DELAY: Duration = Duration::from_secs(300);
 const DEFAULT_MAX_IN_FLIGHT: usize = 4;
+const DEFAULT_DEDUP_WINDOW: Duration = Duration::from_secs(7 * 24 * 60 * 60);
 const DEFAULT_STATE_DIR: &str = "/var/lib/reaction";
 const ALL_RECEIVERS: &str = "all";
 
@@ -25,6 +26,7 @@ pub struct Config {
     pub key_patterns: Vec<String>,
     pub merge_scope: MergeScope,
     pub merge_window: Duration,
+    pub dedup_window: Duration,
     pub ignore: Vec<IgnoreRule>,
     pub receivers: BTreeMap<String, Receiver>,
     pub state_dir: PathBuf,
@@ -244,6 +246,8 @@ struct RawConfig {
     merge_scope: MergeScope,
     #[serde(deserialize_with = "reaction_plugin::time::deser_duration")]
     merge_window: Duration,
+    #[serde(deserialize_with = "reaction_plugin::time::deser_duration")]
+    dedup_window: Duration,
     ignore: Vec<RawIgnoreRule>,
     receivers: BTreeMap<String, serde_json::Value>,
     state_dir: Option<String>,
@@ -256,6 +260,7 @@ impl Default for RawConfig {
             key_patterns: vec!["ip".into()],
             merge_scope: MergeScope::Stream,
             merge_window: DEFAULT_MERGE_WINDOW,
+            dedup_window: DEFAULT_DEDUP_WINDOW,
             ignore: Vec::new(),
             receivers: BTreeMap::new(),
             state_dir: None,
@@ -304,6 +309,9 @@ impl Config {
         if raw.key_patterns.is_empty() {
             return Err("key_patterns must not be empty".into());
         }
+        if raw.dedup_window.is_zero() {
+            return Err("dedup_window must be greater than zero".into());
+        }
 
         let mut ignore = Vec::with_capacity(raw.ignore.len());
         for (index, rule) in raw.ignore.iter().enumerate() {
@@ -333,6 +341,7 @@ impl Config {
             key_patterns: raw.key_patterns,
             merge_scope: raw.merge_scope,
             merge_window: raw.merge_window,
+            dedup_window: raw.dedup_window,
             ignore,
             receivers,
             state_dir,
@@ -730,6 +739,16 @@ mod tests {
         assert_eq!(config.key_patterns, vec!["ip"]);
         assert_eq!(config.merge_scope, MergeScope::Stream);
         assert_eq!(config.merge_window, Duration::from_secs(60));
+        assert_eq!(config.dedup_window, Duration::from_secs(7 * 24 * 60 * 60));
+    }
+
+    #[test]
+    fn parse_rejects_zero_dedup_window() {
+        let err = match Config::parse(options(r#"{"dedup_window": "0s"}"#)) {
+            Ok(_) => panic!("zero dedup window must be rejected"),
+            Err(err) => err,
+        };
+        assert!(err.contains("dedup_window"));
     }
 
     #[test]

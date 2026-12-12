@@ -24,6 +24,7 @@ use tokio::sync::{Mutex, mpsc};
 use crate::{
     config::{ActionSettings, Config},
     dispatch::{DispatchHub, Dispatcher},
+    event::{event_key, event_source},
     manager::{IngestEvent, Manager, ingest_channel},
     store::Store,
 };
@@ -51,9 +52,10 @@ struct ActionTask {
 
 impl ActionTask {
     async fn run(mut self, tx: mpsc::Sender<IngestEvent>) {
-        let source = format!(
-            "{}.{}.{}",
-            self.action.stream_name, self.action.filter_name, self.action.action_name
+        let source = event_source(
+            &self.action.stream_name,
+            &self.action.filter_name,
+            &self.action.action_name,
         );
         let mut dropped = 0u64;
         while let Ok(Some(exec)) = self.rx.recv().await {
@@ -72,13 +74,16 @@ impl ActionTask {
                 .zip(exec.match_)
                 .collect();
 
+            let trigger_time = DateTime::<Utc>::from(UNIX_EPOCH + exec.time);
+            let key = event_key(&source, &values, &trigger_time);
             let event = IngestEvent {
+                event_key: key,
                 values,
                 source: source.clone(),
                 stream: self.action.stream_name.clone(),
                 filter: self.action.filter_name.clone(),
                 action: self.action.action_name.clone(),
-                trigger_time: DateTime::<Utc>::from(UNIX_EPOCH + exec.time),
+                trigger_time,
                 received_at: Utc::now(),
                 settings: self.settings.clone(),
             };
@@ -159,9 +164,10 @@ impl PluginInfo for Plugin {
             .ok_or("notify plugin ingest sender is missing")?;
 
         let directory = config.state_directory();
-        let store = Arc::new(Mutex::new(Store::open(&directory).map_err(|err| {
-            format!("opening notify state in {}: {err}", directory.display())
-        })?));
+        let dedup_window = config.dedup_window;
+        let store = Arc::new(Mutex::new(Store::open(&directory, dedup_window).map_err(
+            |err| format!("opening notify state in {}: {err}", directory.display()),
+        )?));
         let (hub, queues) = DispatchHub::new(&config.receivers);
 
         Dispatcher::spawn_all(

@@ -1,5 +1,9 @@
 ## Changelog
 
+## Unreleased
+
+- `reaction-plugin-notify`: suppress notifications replayed by a daemon restart or by cluster peer delivery, using a stable local event key derived from the action source, pattern values and core trigger time; add `dedup_window` (default `7d`) and keep delivery retries at-least-once.
+
 ## v3.5.2
 
 - `reaction-plugin-notify`: add a configurable `user_agent` option (`reaction/<version>` by default), allow `receivers: all` and default an omitted `receivers` to all configured receivers, and require a minimum `retry_delay` of 5 seconds.

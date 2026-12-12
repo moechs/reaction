@@ -138,6 +138,7 @@ Plugin options:
 | `key_patterns` | `[ip]` | Pattern names forming the merge key. |
 | `merge_scope` | `stream` | `stream` or `global`. |
 | `merge_window` | `1m` | Delay before a pending entry is delivered; `0s` sends on the next tick. |
+| `dedup_window` | `7d` | How long a successfully delivered or terminally failed event key is retained to suppress replayed triggers. Set it longer than the longest action `after` that can be replayed. |
 | `ignore` | `[]` | Whitelist rules described above. |
 | `receivers` | `{}` | Named receivers described below. |
 | `state_dir` | `/var/lib/reaction` | Absolute directory holding the state files; `REACTION_STATE_DIR` replaces the default. |
@@ -234,10 +235,13 @@ The default webhook body, and the source of every channel's message, is:
 - HTTP requests set `User-Agent` to the configured `user_agent` (default `reaction/<version>`).
 - Transient errors (network failures, timeouts, HTTP `408`, `429` and `5xx`) are retried with capped exponential backoff; other errors are not retried. Channels that report failures inside an HTTP 200 response (DingTalk `errcode`, Feishu `code`) are treated as failures.
 - `retry: 0` keeps retrying until success or plugin shutdown. The attempt counter is persisted, so a restart does not reset the retry budget.
-- Pending merge state is stored in `pending.json`; delivery state is appended to `deliveries.jsonl` in `state_dir` and fsynced. Both are replayed on restart. The delivery log is compacted to one record per live delivery at startup and whenever tombstones accumulate.
+- Pending merge state is stored in `pending.json`; delivery state is appended to `deliveries.jsonl` in `state_dir` and fsynced. Both are replayed on restart. The delivery log is compacted to one record per live delivery, one per retained terminal event key and one per retained finished delivery id.
+- Each action execution receives an internal, stable event key derived from the action source, all pattern values and the core trigger time. The public `event_id` remains based on the merge window's first-seen time and is unchanged. A replayed trigger with the same event key is suppressed before it can create a second delivery, including after a daemon restart or a cluster retransmission that carries the original trigger time. Pending entries written by older versions can reconstruct only the key from their stored first trigger.
+- Suppression is local to one plugin instance. Each node must use its own `state_dir`; sharing it across nodes is unsupported.
+- Successful and terminally failed event keys are retained for `dedup_window`. Set it longer than the longest action `after` that core may replay.
+- Channel retries remain at-least-once within a single delivery. Receivers can still deduplicate those repeats by the public `event_id`.
 - An unreadable `pending.json` is moved to `pending.json.corrupt` and unreadable `deliveries.jsonl` lines are skipped, so a truncated write never blocks startup.
 - The ingest queue holds 1024 events. When it is full, events are dropped and a WARN is logged on the first drop and every 100 drops.
-- Every notification carries an `event_id` so receivers can deduplicate occasional at-least-once repeats.
 
 ## Deployment
 
@@ -245,6 +249,7 @@ The default webhook body, and the source of every channel's message, is:
 - `state_dir` must be absolute and defaults to `/var/lib/reaction`, which systemd and the Compose example already provide; mount or create it when running the plugin elsewhere. If it cannot be created or written, `start` fails and reaction aborts startup.
 - The plugin needs outbound network access for HTTP and SMTP channels.
 - Store SMTP secrets in a file protected from group and other access. Tokens and passwords are never logged.
+- In a cluster, notifications can be converged onto one node: configure `notify` actions both in the local detection filter and in the `cluster_events` filter that receives peer bans. Keep `cluster_send` with `self: false` so the notifier does not receive its own ban line and emit twice. Other nodes can omit `notify` and still fan out bans with `cluster_send`. Each node's dedup state is independent; this topology does not provide cluster-wide "one notification per logical ban" semantics.
 
 ## Testing
 

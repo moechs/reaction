@@ -89,6 +89,7 @@ fn send_message_url(api_url: &str, bot_token: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::collections::BTreeSet;
 
     #[test]
     fn custom_api_url_is_used_without_double_slash() {
@@ -120,6 +121,7 @@ mod tests {
             title: "reaction: ssh alert".into(),
             message: "ssh: 192.0.2.10 count=2".into(),
             attempts: 0,
+            event_keys: BTreeSet::new(),
         };
         assert_eq!(
             format_text(&delivery, ""),

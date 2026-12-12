@@ -69,6 +69,38 @@ fn fnv1a64(input: &str) -> u64 {
     hash
 }
 
+/// Stable identity for one action execution received from reaction core.
+///
+/// Unlike `event_id`, this key never uses the plugin's receive time, so a
+/// restarted core that replays the same trigger produces the same key.
+pub fn event_key(
+    source: &str,
+    values: &BTreeMap<String, String>,
+    trigger_time: &DateTime<Utc>,
+) -> String {
+    let mut input = format!("v1|{}:", source.len());
+    input.push_str(source);
+    for (name, value) in values {
+        input.push_str(&format!(
+            "|{}:{}:{}:{}",
+            name.len(),
+            name,
+            value.len(),
+            value
+        ));
+    }
+    input.push_str(&format!(
+        "|{}:{}",
+        trigger_time.timestamp(),
+        trigger_time.timestamp_subsec_nanos()
+    ));
+    format!("{:016x}", fnv1a64(&input))
+}
+
+pub fn event_source(stream: &str, filter: &str, action: &str) -> String {
+    format!("{stream}.{filter}.{action}")
+}
+
 #[derive(Debug, Clone)]
 pub struct RenderInput {
     pub key: MergeKey,
@@ -236,5 +268,43 @@ mod tests {
         assert_eq!(notification["key"]["ip"], "192.0.2.10");
         assert_eq!(notification["values"]["ip"], "192.0.2.10");
         assert_eq!(notification["message"], "hello");
+    }
+
+    #[test]
+    fn event_key_is_stable_and_scoped_to_source_values_and_time() {
+        let values = BTreeMap::from([
+            ("ip".into(), "192.0.2.10".into()),
+            ("user".into(), "root".into()),
+        ]);
+        let time = DateTime::parse_from_rfc3339("2026-01-01T00:00:00.123456789Z")
+            .expect("time")
+            .with_timezone(&Utc);
+        let later_time = time + chrono::Duration::milliseconds(1);
+        let source = event_source("ssh", "failedlogin", "alert");
+
+        assert_eq!(
+            event_key(&source, &values, &time),
+            event_key(&source, &values, &time)
+        );
+        assert_ne!(
+            event_key(&source, &values, &time),
+            event_key(&source, &values, &later_time)
+        );
+        assert_ne!(
+            event_key(&source, &values, &time),
+            event_key(
+                &event_source("cluster_events", "peer_ban", "alert"),
+                &values,
+                &time
+            )
+        );
+        assert_ne!(
+            event_key(&source, &values, &time),
+            event_key(
+                &source,
+                &BTreeMap::from([("ip".into(), "192.0.2.11".into())]),
+                &time
+            )
+        );
     }
 }

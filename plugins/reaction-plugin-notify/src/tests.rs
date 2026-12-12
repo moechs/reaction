@@ -1,5 +1,5 @@
 use std::{
-    collections::{BTreeMap, VecDeque},
+    collections::{BTreeMap, BTreeSet, VecDeque},
     net::SocketAddr,
     sync::{
         Arc,
@@ -20,7 +20,7 @@ use tokio::{
 use crate::{
     config::{ActionSettings, Config},
     dispatch::{DispatchHub, Dispatcher},
-    event::MergeScope,
+    event::{MergeScope, event_key},
     manager::{IngestEvent, Manager, ingest_channel},
     store::{Delivery, Store},
 };
@@ -351,13 +351,16 @@ fn settings(merge_window: Duration) -> ActionSettings {
 fn event(ip: &str, source: &str, settings: ActionSettings) -> IngestEvent {
     let mut values = BTreeMap::new();
     values.insert("ip".into(), ip.into());
+    let trigger_time = DateTime::<Utc>::from(UNIX_EPOCH + Duration::from_secs(1_700_000_000));
+    let source = source.to_string();
     IngestEvent {
+        event_key: event_key(&source, &values, &trigger_time),
         values,
-        source: source.into(),
+        source,
         stream: "ssh".into(),
         filter: "failedlogin".into(),
         action: "alert".into(),
-        trigger_time: DateTime::<Utc>::from(UNIX_EPOCH + Duration::from_secs(1_700_000_000)),
+        trigger_time,
         received_at: Utc::now(),
         settings,
     }
@@ -379,7 +382,10 @@ impl Runtime {
 fn spawn_runtime(config: Config, directory: &std::path::Path) -> Runtime {
     let shutdown = ShutdownController::new();
     let config = Arc::new(config);
-    let store = Arc::new(Mutex::new(Store::open(directory).expect("open store")));
+    let dedup_window = config.dedup_window;
+    let store = Arc::new(Mutex::new(
+        Store::open(directory, dedup_window).expect("open store"),
+    ));
     let (hub, queues) = DispatchHub::new(&config.receivers);
     Dispatcher::spawn_all(
         config.clone(),
@@ -449,9 +455,14 @@ async fn merge_window_combines_events_into_one_notification() {
         .expect("send");
     runtime
         .tx
-        .send(event("192.0.2.20", "ssh.f.b", settings))
+        .send(event("192.0.2.20", "ssh.f.b", settings.clone()))
         .await
         .expect("send");
+    runtime
+        .tx
+        .send(event("192.0.2.20", "ssh.f.b", settings))
+        .await
+        .expect("send replay inside merge window");
 
     let requests = wait_for_requests(&mock, 1).await;
     assert_eq!(requests.len(), 1);
@@ -467,6 +478,118 @@ async fn merge_window_combines_events_into_one_notification() {
     sleep(Duration::from_millis(250)).await;
     assert_eq!(mock.requests().await.len(), 1);
 
+    runtime.stop().await;
+}
+
+#[tokio::test]
+async fn replayed_exec_after_restart_is_not_delivered_twice() {
+    let mock = MockHttp::start(vec![200, 200]).await;
+    let dir = tempfile::tempdir().expect("tempdir");
+    let config = parse_config(serde_json::json!({
+        "merge_window": "0s",
+        "receivers": {
+            "web": {
+                "type": "webhook",
+                "url": mock.url(),
+                "timeout": "2s",
+                "retry": 0,
+            }
+        }
+    }));
+    let settings = settings(Duration::ZERO);
+    let source = "ssh.failedlogin.alert";
+
+    let runtime = spawn_runtime(config.clone(), dir.path());
+    runtime
+        .tx
+        .send(event("192.0.2.30", source, settings.clone()))
+        .await
+        .expect("send");
+    let requests = wait_for_requests(&mock, 1).await;
+    assert_eq!(requests.len(), 1);
+    runtime.stop().await;
+
+    let runtime = spawn_runtime(config, dir.path());
+    runtime
+        .tx
+        .send(event("192.0.2.30", source, settings))
+        .await
+        .expect("send replay");
+    sleep(Duration::from_millis(250)).await;
+    assert_eq!(mock.requests().await.len(), 1);
+    runtime.stop().await;
+}
+
+#[tokio::test]
+async fn all_receivers_receive_the_same_event() {
+    let mock = MockHttp::start(vec![200, 200]).await;
+    let dir = tempfile::tempdir().expect("tempdir");
+    let config = parse_config(serde_json::json!({
+        "merge_window": "0s",
+        "receivers": {
+            "audit": {
+                "type": "webhook",
+                "url": mock.url(),
+                "retry": 0,
+            },
+            "web": {
+                "type": "webhook",
+                "url": mock.url(),
+                "retry": 0,
+            }
+        }
+    }));
+    let runtime = spawn_runtime(config, dir.path());
+    let mut settings = settings(Duration::ZERO);
+    settings.receivers = vec!["audit".into(), "web".into()];
+
+    runtime
+        .tx
+        .send(event("192.0.2.31", "ssh.failedlogin.alert", settings))
+        .await
+        .expect("send");
+
+    let requests = wait_for_requests(&mock, 2).await;
+    assert_eq!(requests.len(), 2);
+    assert_eq!(requests[0].body["event_id"], requests[1].body["event_id"]);
+    runtime.stop().await;
+}
+
+#[tokio::test]
+async fn dedup_window_expiry_allows_a_new_delivery_after_restart() {
+    let mock = MockHttp::start(vec![200, 200]).await;
+    let dir = tempfile::tempdir().expect("tempdir");
+    let config = parse_config(serde_json::json!({
+        "merge_window": "0s",
+        "dedup_window": "1s",
+        "receivers": {
+            "web": {
+                "type": "webhook",
+                "url": mock.url(),
+                "retry": 0,
+            }
+        }
+    }));
+    let settings = settings(Duration::ZERO);
+    let source = "ssh.failedlogin.alert";
+
+    let runtime = spawn_runtime(config.clone(), dir.path());
+    runtime
+        .tx
+        .send(event("192.0.2.32", source, settings.clone()))
+        .await
+        .expect("send");
+    assert_eq!(wait_for_requests(&mock, 1).await.len(), 1);
+    runtime.stop().await;
+
+    sleep(Duration::from_millis(1100)).await;
+    let runtime = spawn_runtime(config, dir.path());
+    runtime
+        .tx
+        .send(event("192.0.2.32", source, settings))
+        .await
+        .expect("send after expiry");
+    assert_eq!(wait_for_requests(&mock, 2).await.len(), 2);
     runtime.stop().await;
 }
 
@@ -624,7 +747,9 @@ async fn max_in_flight_runs_deliveries_concurrently() {
             }
         }
     })));
-    let store = Arc::new(Mutex::new(Store::open(dir.path()).expect("open store")));
+    let store = Arc::new(Mutex::new(
+        Store::open(dir.path(), config.dedup_window).expect("open store"),
+    ));
     let (hub, queues) = DispatchHub::new(&config.receivers);
     let shutdown = ShutdownController::new();
     Dispatcher::spawn_all(
@@ -643,6 +768,7 @@ async fn max_in_flight_runs_deliveries_concurrently() {
             title: "reaction: ssh alert".into(),
             message: "hello".into(),
             attempts: 0,
+            event_keys: BTreeSet::from([format!("delivery-{index}")]),
         };
         store
             .lock()

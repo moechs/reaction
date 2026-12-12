@@ -83,7 +83,7 @@ mod tests {
         store::Delivery,
     };
     use chrono::Utc;
-    use std::collections::BTreeMap;
+    use std::collections::{BTreeMap, BTreeSet};
 
     #[test]
     fn alertmanager_payload_uses_pattern_values_as_labels() {
@@ -108,6 +108,7 @@ mod tests {
             title: "reaction: ssh alert".into(),
             message: "hello".into(),
             attempts: 0,
+            event_keys: BTreeSet::new(),
         };
         let notification = &delivery.notification;
         assert_eq!(notification["key"]["ip"], "192.0.2.10");
