@@ -3,6 +3,7 @@
 ## Unreleased
 
 - Fix streams silently dropping a filter when two filters share the same hint regex; every filter now keeps its own RegexSet entry and receives matching lines.
+- Fix DEBUG-mode actions deadlocking when output exceeds the pipe buffer; output is now drained concurrently while waiting for the command.
 
 ## v3.5.4
 

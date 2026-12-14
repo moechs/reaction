@@ -1,12 +1,15 @@
 use std::{
     collections::{BTreeMap, HashMap},
-    process::Stdio,
+    process::{Output, Stdio},
     sync::Arc,
 };
 
 use reaction_plugin::{ActionImpl, shutdown::ShutdownToken};
 use regex::Regex;
-use tokio::sync::{Semaphore, mpsc, oneshot};
+use tokio::{
+    process::Command,
+    sync::{Semaphore, mpsc, oneshot},
+};
 use tracing::{Level, debug, enabled, error, info};
 
 use crate::concepts::{Action, Filter, Match, Pattern, Time};
@@ -380,57 +383,52 @@ fn exec_now(
                 let mut command = action.exec(&m);
                 command.stdin(Stdio::null());
 
-                if enabled!(Level::DEBUG) {
-                    command.stderr(Stdio::piped()).stdout(Stdio::piped());
-                } else {
-                    command.stderr(Stdio::null()).stdout(Stdio::null());
-                }
-
+                let capture_output = enabled!(Level::DEBUG);
                 info!("{action}: run {command}");
 
-                match command.spawn() {
+                match run_command(&mut command, capture_output).await {
                     Err(err) => error!("{action}: run {command}, {err}"),
-                    Ok(mut child) => match child.wait().await {
-                        Err(err) => error!("{action}: run {command}, {err}"),
-                        Ok(exit) => {
-                            if !exit.success() {
-                                if let Some(code) = exit.code() {
-                                    error!("{action}: run {command}, code {code}");
-                                } else {
-                                    error!("{action}: run {command}, terminated by signal");
+                    Ok(output) => {
+                        if !output.status.success() {
+                            if let Some(code) = output.status.code() {
+                                error!("{action}: run {command}, code {code}");
+                            } else {
+                                error!("{action}: run {command}, terminated by signal");
+                            }
+                            if capture_output {
+                                if !output.stdout.is_empty() {
+                                    debug!(
+                                        "{action}:     {command}, stdout: \"{}\"",
+                                        String::from_utf8_lossy(output.stdout.trim_ascii())
+                                    );
                                 }
-                                if enabled!(Level::DEBUG) {
-                                    match child.wait_with_output().await {
-                                        Err(err) => debug!(
-                                            "{action}: run {command}, could not read output: {err}",
-                                        ),
-                                        Ok(output) => {
-                                            if !output.stdout.is_empty() {
-                                                debug!(
-                                                    "{action}:     {command}, stdout: \"{}\"",
-                                                    String::from_utf8_lossy(
-                                                        output.stdout.trim_ascii()
-                                                    )
-                                                );
-                                            }
-                                            if !output.stderr.is_empty() {
-                                                debug!(
-                                                    "{action}:     {command}, stderr: \"{}\"",
-                                                    String::from_utf8_lossy(
-                                                        output.stderr.trim_ascii()
-                                                    )
-                                                );
-                                            }
-                                        }
-                                    }
+                                if !output.stderr.is_empty() {
+                                    debug!(
+                                        "{action}:     {command}, stderr: \"{}\"",
+                                        String::from_utf8_lossy(output.stderr.trim_ascii())
+                                    );
                                 }
                             }
                         }
-                    },
+                    }
                 }
             }
         }
     });
+}
+
+/// Spawn a command and wait for it, draining stdout/stderr while it runs.
+///
+/// `wait_with_output` reads both pipes concurrently with the child's execution,
+/// so capturing output cannot deadlock on a full pipe buffer. When output is
+/// not captured it is discarded, which keeps the normal (non-DEBUG) path lean.
+async fn run_command(command: &mut Command, capture_output: bool) -> std::io::Result<Output> {
+    if capture_output {
+        command.stderr(Stdio::piped()).stdout(Stdio::piped());
+    } else {
+        command.stderr(Stdio::null()).stdout(Stdio::null());
+    }
+    command.spawn()?.wait_with_output().await
 }
 
 #[cfg(test)]
@@ -453,6 +451,24 @@ mod tests {
     };
 
     use super::*;
+
+    #[tokio::test]
+    async fn capturing_large_output_does_not_deadlock() {
+        let mut command = Command::new("sh");
+        // Write well over a 64 KiB pipe buffer to both stdout and stderr.
+        command.arg("-c").arg(
+            "head -c 300000 /dev/zero | tr '\\0' A; head -c 300000 /dev/zero | tr '\\0' B 1>&2",
+        );
+
+        let output = timeout(Duration::from_secs(5), run_command(&mut command, true))
+            .await
+            .expect("capturing action output must not deadlock")
+            .expect("command should run");
+
+        assert!(output.status.success());
+        assert_eq!(output.stdout.len(), 300_000);
+        assert_eq!(output.stderr.len(), 300_000);
+    }
 
     fn test_filter() -> &'static Filter {
         Box::leak(Box::new(Filter {
