@@ -190,24 +190,25 @@ impl Stream {
             filter.setup(name, key, patterns)?;
         }
 
-        let all_regexes: BTreeMap<_, _> = self
+        // Keep one entry per (regex, filter) pair: identical regexes in different
+        // filters must each keep their own RegexSet index so both filters receive
+        // matching lines. A map keyed by regex would silently drop all but one.
+        let all_regexes: Vec<(String, String)> = self
             .filters
             .values()
             .flat_map(|filter| {
-                if let Some(hints) = filter.hint_regexes() {
-                    hints
-                        .into_iter()
-                        .map(|regex| (regex, filter.name.clone()))
-                        .collect()
-                } else {
-                    vec![]
-                }
+                filter
+                    .hint_regexes()
+                    .unwrap_or_default()
+                    .into_iter()
+                    .map(|regex| (regex, filter.name.clone()))
+                    .collect::<Vec<_>>()
             })
             .collect();
 
-        self.compiled_regex_set = RegexSet::new(all_regexes.keys())
+        self.compiled_regex_set = RegexSet::new(all_regexes.iter().map(|(regex, _)| regex))
             .map_err(|err| format!("too much regexes on the filters of this stream: {err}"))?;
-        self.regex_index_to_filter_name = all_regexes.into_values().collect();
+        self.regex_index_to_filter_name = all_regexes.into_iter().map(|(_, name)| name).collect();
 
         Ok(())
     }
@@ -282,6 +283,27 @@ mod tests {
         // stream ok
         stream = ok_stream();
         assert!(stream.setup(name, &BTreeMap::new()).is_ok());
+    }
+
+    #[test]
+    fn identical_regexes_keep_all_filters() {
+        let mut filter_a = ok_filter();
+        filter_a.regex().regex = vec!["foo.*bar".into()];
+        let mut filter_b = ok_filter();
+        filter_b.regex().regex = vec!["foo.*bar".into()];
+
+        let mut stream = Stream {
+            cmd: vec!["command".into()],
+            filters: BTreeMap::from([("a".into(), filter_a), ("b".into(), filter_b)]),
+            ..Default::default()
+        };
+
+        stream.setup("name", &BTreeMap::new()).unwrap();
+
+        assert_eq!(stream.regex_index_to_filter_name.len(), 2);
+        let mut names = stream.regex_index_to_filter_name.clone();
+        names.sort();
+        assert_eq!(names, vec!["a".to_string(), "b".to_string()]);
     }
 
     #[test]

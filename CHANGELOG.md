@@ -1,5 +1,9 @@
 ## Changelog
 
+## Unreleased
+
+- Fix streams silently dropping a filter when two filters share the same hint regex; every filter now keeps its own RegexSet entry and receives matching lines.
+
 ## v3.5.4
 
 - Optimize release binaries with fat LTO, one codegen unit and symbol stripping, reducing shipped image and package size by about 50-70% without changing runtime behavior.
