@@ -237,6 +237,17 @@ impl Config {
         // Nullify this useless field
         self._definitions = serde_json::Value::Null;
 
+        for (moment, commands) in [("start", &self.start), ("stop", &self.stop)] {
+            for command in commands {
+                if command.is_empty() {
+                    return Err(format!("{moment} command is empty"));
+                }
+                if command[0].is_empty() {
+                    return Err(format!("{moment} command's first item is empty"));
+                }
+            }
+        }
+
         for (key, value) in &mut self.plugins {
             value.setup(key)?;
         }
@@ -725,6 +736,27 @@ mod tests {
         serde_json::from_str(&cfg).inspect_err(|_| {
             eprintln!("{cfg}");
         })
+    }
+
+    #[test]
+    fn empty_start_or_stop_commands_are_rejected() {
+        for moment in ["start", "stop"] {
+            for command in [r#"[]"#, r#"[""]"#] {
+                let mut cfg = parse_config_json(&format!(
+                    r#"{{
+                    {{{{PATTERNS}}}},
+                    {{{{STREAMS}}}},
+                    "{moment}": [{command}]
+                }}"#
+                ))
+                .unwrap();
+                let err = cfg.setup().unwrap_err();
+                assert!(
+                    err.contains(moment) && err.contains("empty"),
+                    "{moment} command {command}: {err}"
+                );
+            }
+        }
     }
 
     #[test]
