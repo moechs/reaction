@@ -820,7 +820,7 @@ mod tests {
         tx.write_all(&bytes[..5]).await.unwrap();
         let mut decoder = FrameDecoder::new(rx);
         {
-            let mut fut = Box::pin(decoder.next_frame());
+            let mut fut = std::pin::pin!(decoder.next_frame());
             assert!(futures::poll!(fut.as_mut()).is_pending());
         }
 

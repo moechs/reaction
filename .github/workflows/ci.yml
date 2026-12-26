@@ -26,7 +26,7 @@ jobs:
           sudo apt-get install -y libipset-dev libnftables-dev
       - uses: dtolnay/rust-toolchain@master
         with:
-          toolchain: 1.100.1
+          toolchain: 1.101.0
           components: rustfmt, clippy
       - uses: Swatinem/rust-cache@v2
       - name: Check formatting
@@ -44,7 +44,7 @@ jobs:
           sudo apt-get install -y libipset-dev libnftables-dev
       - uses: dtolnay/rust-toolchain@master
         with:
-          toolchain: 1.100.1
+          toolchain: 1.101.0
           components: rustfmt, clippy
       - uses: Swatinem/rust-cache@v2
       - name: Run tests
@@ -62,7 +62,7 @@ jobs:
           sudo apt-get install -y libipset-dev libnftables-dev
       - uses: dtolnay/rust-toolchain@master
         with:
-          toolchain: 1.100.1
+          toolchain: 1.101.0
           components: rustfmt, clippy
       - uses: Swatinem/rust-cache@v2
       - name: Check Makefile install_all target
